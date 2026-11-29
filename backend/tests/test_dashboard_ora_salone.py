@@ -15,7 +15,7 @@ I test bloccano `tempo.adesso()` — il solo punto da cui l'endpoint legge
 deterministico, non serve aspettare la notte vera né dipende da quando gira
 la suite.
 
-Riferimento: `TODO_notifiche.md`, «Difetti minori» del 2026-09-22.
+Riferimento: note interne del progetto, «Difetti minori» del 2026-09-22.
 """
 from datetime import datetime, timedelta, timezone
 

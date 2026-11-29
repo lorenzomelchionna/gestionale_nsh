@@ -198,7 +198,7 @@ async def _adopt_salon_record(db: AsyncSession, account: ClientAccount) -> None:
     registers second must not inherit the first one's appointments.
 
     Matching is exact, including case, because addresses are stored as typed
-    (see the note on case sensitivity in TODO_notifiche.md). A salon record
+    (see the note on case sensitivity in the project's internal notes). A salon record
     spelled `Mario.Rossi@…` against a sign-up as `mario.rossi@…` therefore
     stays a separate row: a duplicate to merge by hand, not a wrong merge.
     """

@@ -55,3 +55,7 @@ celerybeat-schedule
 celerybeat-schedule-shm
 celerybeat-schedule-wal
 celerybeat.pid
+
+# Il TODO vive nel vault Obsidian di Lorenzo (dal 2026-11-29): qui c'è solo
+# un collegamento, che non deve mai finire nel repository pubblico.
+TODO_notifiche.md

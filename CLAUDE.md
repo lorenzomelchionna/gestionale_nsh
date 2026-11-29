@@ -65,6 +65,16 @@ Per disattivare eventuali login demo già creati:
 DATABASE_URL=... python scripts/disable_demo_logins.py
 ```
 
+## TODO e note di lavoro
+
+Il TODO (incidenti, decisioni, cosa resta da fare, ogni rilascio) **non sta
+nel repository** dal 2026-11-29: il repository è pubblico e il TODO è una
+mappa del sistema, con id di account e dettagli operativi. Vive nel vault
+Obsidian di Lorenzo, `Progetti/New Style Hair/TODO gestionale.md`; nella
+radice c'è `TODO_notifiche.md`, un collegamento a quel file, ignorato da git.
+Si legge e si aggiorna da lì, senza commit. La cronologia git conserva le
+versioni pubblicate fino a quel giorno.
+
 ## Struttura
 
 ```
@@ -277,7 +287,7 @@ Due cose non ovvie, scritte anche in testa al file:
   diverso): la regione si cambia con `railway scale --service X eu-west=1
   sfo=0` (`sfo` va spento per nome, `us-west=0` non basta) e il file la
   registra soltanto. Tutto ad Amsterdam (`europe-west4-drams3a`) dal
-  2026-11-10 (vedi TODO).
+  2026-11-10 (vedi il TODO, nel vault).
 - **Un servizio che non compare nel file viene cancellato dall'apply**,
   Postgres e Redis compresi. Mai `railway config migrate --apply`: il file
   che genera contiene solo i servizi che avevano un toml.

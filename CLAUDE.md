@@ -276,7 +276,8 @@ test stanno in `requirements-dev.txt`, fuori da `requirements.txt`.
 Le impostazioni dei servizi (comando d'avvio del backend con le migration,
 healthcheck, riavvio su errore) stanno in `.railway/railway.ts`
 (Infrastructure as Code). I `railway.toml` sono stati tolti il 2026-10-08:
-Config as Code è deprecato e Railway smette di leggerlo il 2026-12-01.
+Config as Code è deprecato e Railway smette di leggerlo il 2027-01-01 (data
+spostata, prima era il 2026-12-01).
 
 Due cose non ovvie, scritte anche in testa al file:
 

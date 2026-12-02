@@ -1,3 +1,4 @@
+from sqlalchemy import DDL, event
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
@@ -40,6 +41,12 @@ def create_task_session_factory():
 
 class Base(DeclarativeBase):
     pass
+
+
+# Le estensioni della ricerca clienti, per chi crea lo schema senza Alembic
+# (i test e `seed.py`). In produzione le attiva la migration `d2f6a8c1e473`.
+for _estensione in ("pg_trgm", "unaccent"):
+    event.listen(Base.metadata, "before_create", DDL(f"CREATE EXTENSION IF NOT EXISTS {_estensione}"))
 
 
 async def get_db() -> AsyncSession:

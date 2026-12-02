@@ -8,6 +8,12 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.10.5] — 2026-12-02
+
+### Correzioni
+
+- browser errors reach Sentry with a valid event id
+
 ## [1.10.4] — 2026-12-02
 
 ### Correzioni

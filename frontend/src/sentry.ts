@@ -19,8 +19,14 @@ import type { Breadcrumb, ErrorEvent } from '@sentry/react'
  */
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
-// Nove cifre o più, con spazi o trattini: un telefono. Id e anni restano.
-const TELEFONO = /\+?\d(?:[\s-]?\d){8,}/g
+// Nove cifre o più, con spazi o trattini: un telefono. Anni e id brevi restano,
+// e un id intero (UUID, o 32 cifre esadecimali) si riconosce per primo: come
+// in `backend/app/logging_config.py`.
+const TELEFONO =
+  /\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32})\b|\+?\d(?:[\s-]?\d){8,}/gi
+// Gli id che mette l'SDK. Mascherarli rompeva l'evento: fino alla 1.10.4 il 14%
+// partiva con un `event_id` non valido.
+const ID_SDK = new Set(['event_id', 'trace_id', 'span_id', 'parent_span_id'])
 const JWT = /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+/g
 const SEGRETI = /password|token|secret|authorization|cookie|codice|code|otp/i
 // `password=…`, `token: …` dentro un testo libero.
@@ -31,7 +37,8 @@ function mascheraEmail(indirizzo: string): string {
   return locale.length <= 2 ? `${locale[0]}***@${dominio}` : `${locale[0]}***${locale[locale.length - 1]}@${dominio}`
 }
 
-function mascheraTelefono(numero: string): string {
+function mascheraTelefono(numero: string, id?: string): string {
+  if (id) return numero
   const cifre = numero.replace(/\D/g, '')
   return `${numero.trim().startsWith('+') ? '+' : ''}${cifre.slice(0, 2)}***${cifre.slice(-4)}`
 }
@@ -53,6 +60,7 @@ export function senzaParametri(url: string): string {
 export function ripulisci<T>(valore: T, chiave = ''): T {
   if (chiave && SEGRETI.test(chiave)) return '«omesso»' as T
   if (typeof valore === 'string') {
+    if (ID_SDK.has(chiave) && /^[0-9a-f]{16,32}$/.test(valore)) return valore
     return (/^(https?:)?\/\//.test(valore) || chiave === 'url' || chiave === 'from' || chiave === 'to'
       ? testo(senzaParametri(valore))
       : testo(valore)) as T

@@ -1,6 +1,6 @@
 // La configurazione dei servizi Railway di produzione, da quando i
 // `railway.toml` (Config as Code) sono deprecati: Railway smette di leggerli
-// il 2026-12-01. Generato con `railway config pull` il 2026-10-08, poi con
+// il 2027-01-01 (data spostata, prima era il 2026-12-01). Generato con `railway config pull` il 2026-10-08, poi con
 // dentro a mano quello che stava nei toml (comando d'avvio del backend,
 // healthcheck, riavvio su errore fino a 3 volte).
 //

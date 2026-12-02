@@ -149,6 +149,10 @@ async def seed():
             email="giulia.marino@email.it",
             password_hash=hash_password_sync("giulia123"),
             is_active=True,
+            # Senza, il login del portale risponde 403 e le credenziali
+            # stampate in fondo non aprono niente.
+            email_verified=True,
+            phone_verified=True,
         )
         db.add(account)
         await db.flush()

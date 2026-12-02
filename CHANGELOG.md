@@ -8,6 +8,15 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.10.4] — 2026-12-02
+
+### Correzioni
+
+- client search tolerates accents and misspelled names
+- whole ids are no longer masked as phone numbers in logs
+- seeded demo client can sign in to the portal
+- collaborators no longer request an admin-only setting
+
 ## [1.10.3] — 2026-12-01
 
 Solo manutenzione: documentazione, test, configurazione.

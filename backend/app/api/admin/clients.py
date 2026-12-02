@@ -2,7 +2,7 @@ import logging
 from typing import Annotated, List
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func
 from app.audit import REGISTRAZIONE, RESET_ESEGUITO, evento
 from app.database import get_db
 from app.logging_config import maschera_email
@@ -16,7 +16,7 @@ from app.schemas.client import (
 from app.schemas.appointment import AppointmentOutWithNames
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
-from app.services import client_merge, portal_account
+from app.services import client_merge, portal_account, ricerca_clienti
 from app.services.chat import collega_conversazione, ricollega_numero
 from app.utils.auth import hash_password
 
@@ -46,24 +46,13 @@ async def list_clients(
     search: str = Query(""),
 ):
     q = select(Client).where(scheda_in_uso())
-    if search:
-        term = f"%{search}%"
-        q = q.where(
-            or_(
-                Client.first_name.ilike(term),
-                Client.last_name.ilike(term),
-                Client.phone.ilike(term),
-                Client.email.ilike(term),
-            )
-        )
+    # Always ordered: without an order, `offset` over the same query can repeat
+    # or skip rows between pages, and the calendar reads all of them to pick a
+    # client.
+    q = await ricerca_clienti.filtra(db, q, search)
 
-    total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
-    # Without an order, `offset` over the same query can repeat or skip rows
-    # between pages: the calendar reads all of them to pick a client.
-    result = await db.execute(
-        q.order_by(Client.last_name, Client.first_name, Client.id)
-        .offset((page - 1) * page_size).limit(page_size)
-    )
+    total = (await db.execute(select(func.count()).select_from(q.order_by(None).subquery()))).scalar_one()
+    result = await db.execute(q.offset((page - 1) * page_size).limit(page_size))
     return PaginatedResponse(
         items=[ClientOut.model_validate(c) for c in result.scalars().all()],
         total=total,

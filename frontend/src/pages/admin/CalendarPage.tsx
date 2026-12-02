@@ -306,8 +306,13 @@ export default function CalendarPage() {
     ),
   })
 
+  // Solo admin, come la rotta: a un collaboratore il server risponde 403 e
+  // scrive un «permesso negato» nel registro di sicurezza. Senza, la griglia
+  // usa i giorni di chiusura di default, come ha sempre fatto per loro.
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin')
   const { data: bookingConfig } = useQuery({
     queryKey: ['booking-config'],
+    enabled: isAdmin,
     networkMode: 'always',
     queryFn: () => conRiserva(getBookingConfig, c => c.configurazione),
   })

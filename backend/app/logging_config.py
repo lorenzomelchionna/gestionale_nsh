@@ -125,7 +125,15 @@ def maschera_telefono(numero: str | None) -> str:
 _EMAIL = re.compile(r"(?<![*\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # Nove cifre o più, con spazi o trattini in mezzo: un numero di telefono.
 # Gli id (fino a qualche migliaio), le date e gli anni restano.
-_TELEFONO = re.compile(r"\+?\d(?:[\s-]?\d){8,}")
+# Un id intero (UUID, o 32 cifre esadecimali come l'id di richiesta e quello
+# degli eventi di Sentry) si riconosce per primo e resta com'è: le cifre al
+# suo interno sembravano un telefono nel 15% dei casi, e l'id nei log non
+# corrispondeva più a quello dell'header `X-Request-ID`. Si protegge la forma
+# esatta e non «cifre vicine a lettere», che lascerebbe scoperti numeri veri.
+_TELEFONO = re.compile(
+    r"(?P<id>\b(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32})\b)"
+    r"|\+?\d(?:[\s-]?\d){8,}"
+)
 # `password=…`, `token: …`. Non un segnaposto come `token=%s`: il valore
 # vero arriva negli argomenti, che il filtro ripulisce a parte, e sostituire
 # il `%s` romperebbe la formattazione della riga.
@@ -142,7 +150,7 @@ def ripulisci_testo(testo: str) -> str:
     testo = _BEARER.sub(SOSTITUTO, testo)
     testo = _COPPIA_SEGRETA.sub(lambda m: f"{m.group(1)}{m.group(2)}{SOSTITUTO}", testo)
     testo = _EMAIL.sub(lambda m: maschera_email(m.group(0)), testo)
-    return _TELEFONO.sub(lambda m: maschera_telefono(m.group(0)), testo)
+    return _TELEFONO.sub(lambda m: m.group(0) if m.group("id") else maschera_telefono(m.group(0)), testo)
 
 
 def _ripulisci(valore: Any) -> Any:

@@ -5,6 +5,7 @@ import {
   getAbsencesInRange, getAppointmentsInRange, getBookingConfig,
   getCollaborators, getExtraDaysInRange,
 } from '@/services/api'
+import { useAuthStore } from '@/store/authStore'
 import type {
   Absence, Appointment, BookingConfig, Collaborator, ExtraWorkDay,
 } from '@/types'
@@ -92,15 +93,17 @@ export function erroreDiRete(e: unknown): boolean {
   return [502, 503, 504].includes(e.response.status)
 }
 
-/** Rinnova la copia. Ogni pezzo per conto suo: un collaboratore non può
-    leggere la configurazione, e non per questo perde l'agenda. */
+/** Rinnova la copia. Ogni pezzo per conto suo: se uno non arriva, resta
+    quello di prima. La configurazione la legge solo un admin: chiederla per
+    un collaboratore scriveva un «permesso negato» nel registro di sicurezza
+    a ogni giro, cioè ogni 5 minuti. */
 export async function salvaCopia(oggi = new Date()): Promise<boolean> {
   const dal = format(addDays(oggi, -GIORNI_PRIMA), 'yyyy-MM-dd')
   const al = format(addDays(oggi, GIORNI_DOPO), 'yyyy-MM-dd')
   const [appuntamenti, collaboratori, configurazione, assenze, straordinari] = await Promise.allSettled([
     getAppointmentsInRange({ date_from: `${dal}T00:00:00`, date_to: `${al}T23:59:59` }),
     getCollaborators({ active_only: true }),
-    getBookingConfig(),
+    useAuthStore.getState().user?.role === 'admin' ? getBookingConfig() : Promise.resolve(undefined),
     getAbsencesInRange(dal, al),
     getExtraDaysInRange(dal, al),
   ])

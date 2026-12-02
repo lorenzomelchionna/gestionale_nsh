@@ -18,6 +18,7 @@ import pytest
 from app.audit import RegistroAccessi
 from app.logging_config import (
     FiltroSegreti, FormatoJson, SOSTITUTO, maschera_email, maschera_telefono,
+    ripulisci_testo,
 )
 from tests.conftest import ADMIN_PASSWORD, auth
 
@@ -511,3 +512,27 @@ class TestIlFormato:
         from starlette.middleware.base import BaseHTTPMiddleware
 
         assert not issubclass(RegistroAccessi, BaseHTTPMiddleware)
+
+
+class TestGliIdNonSonoTelefoni:
+    """Le cifre di un UUID sembravano un numero: un id su sette usciva
+    mascherato a metà, e non si ritrovava più cercandolo."""
+
+    @pytest.mark.parametrize("id_", [
+        "ac156110-0747-4b26-9687-e884d2381dd9",   # il task Celery visto il 2026-11-23
+        "12345678-1234-4123-8123-123456789012",   # solo cifre
+        "a1234567890123456789012345678901",       # 32 esadecimali: id di richiesta, Sentry
+    ])
+    async def test_un_id_resta_intero(self, id_):
+        assert ripulisci_testo(f"Task x[{id_}] succeeded") == f"Task x[{id_}] succeeded"
+
+    @pytest.mark.parametrize("testo", [
+        "tel +393331234567", "Key (phone)=(3331234567)", "id-3331234567",
+        "abc3331234567", "3331234567 ac156110-0747-4b26-9687-e884d2381dd9",
+        "12345678-1234-3331234567",               # non ha la forma di un UUID
+    ])
+    async def test_i_telefoni_restano_mascherati(self, testo):
+        pulito = ripulisci_testo(testo)
+        assert "3331234567" not in pulito
+        if "ac156110" in testo:
+            assert "ac156110-0747-4b26-9687-e884d2381dd9" in pulito

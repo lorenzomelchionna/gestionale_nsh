@@ -3,7 +3,7 @@ import { LogOut } from 'lucide-react'
 import clsx from 'clsx'
 import WelcomeDialog from '@/components/booking/WelcomeDialog'
 import Logo from '@/components/ui/Logo'
-import { INDIRIZZO, PARTITA_IVA, RAGIONE_SOCIALE, TELEFONO } from '@/config/business'
+import { INDIRIZZO, PARTITA_IVA, RAGIONE_SOCIALE, TELEFONO, WHATSAPP } from '@/config/business'
 import { VERSIONE } from '@/config/version'
 
 // La sessione cliente sta in `store/clientAuthStore`, perché la usa anche
@@ -88,6 +88,10 @@ export default function BookingLayout() {
             P.IVA / C.F. {PARTITA_IVA} ·{' '}
             <a href={`tel:${TELEFONO.tel}`} className="hover:text-foreground">
               {TELEFONO.visibile}
+            </a>
+            {' · '}
+            <a href={WHATSAPP} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
+              WhatsApp
             </a>
             {/* Piccola e in fondo: serve quando una cliente segnala un problema,
                 non a chi prenota. */}

@@ -1,3 +1,5 @@
+import { linkWhatsApp } from '../utils/whatsapp'
+
 /**
  * Dati dell'attività, in un posto solo.
  *
@@ -29,8 +31,15 @@ export const INDIRIZZO = {
 } as const
 
 /** Fisso del salone. `tel` è in E.164 per il link `tel:`; l'Italia tiene lo
- *  zero iniziale anche in forma internazionale. */
+ *  zero iniziale anche in forma internazionale.
+ *
+ *  `visibile` col +39 davanti: è la forma che salvata in rubrica funziona su
+ *  WhatsApp. Senza prefisso non è garantito, e chi aggiungeva il +39 da sé
+ *  di solito toglieva anche lo 0, che invece va lasciato. */
 export const TELEFONO = {
-  visibile: '0825 1728148',
+  visibile: '+39 0825 1728148',
   tel: '+3908251728148',
 } as const
+
+/** La chat WhatsApp col salone, senza salvare il numero. */
+export const WHATSAPP = linkWhatsApp(TELEFONO.tel)

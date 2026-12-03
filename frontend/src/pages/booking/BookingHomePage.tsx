@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useClientAuth } from '@/components/layout/BookingLayout'
 import { publicGetServices } from '@/services/publicApi'
+import { MessageCircle } from 'lucide-react'
+import { WHATSAPP } from '@/config/business'
 
 /** Half an hour to a slot — the same unit the booking flow converts with, so
     the price list and the summary quote the same duration. */
@@ -44,6 +46,18 @@ export default function BookingHomePage() {
             {token ? 'I miei appuntamenti' : 'Area personale'}
           </Link>
         </div>
+
+        {/* La chat senza salvare il numero: chi lo salvava male si sentiva dire
+            da WhatsApp che il salone non c'è. */}
+        <a
+          href={WHATSAPP}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 self-start text-sm text-primary-dark underline underline-offset-4 hover:text-foreground"
+        >
+          <MessageCircle className="w-4 h-4" aria-hidden="true" />
+          Scrivici su WhatsApp
+        </a>
 
         {/* Said up front, so nobody stops at "Area personale" thinking an
             account comes first. */}

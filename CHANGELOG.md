@@ -8,6 +8,12 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.11.0] — 2026-12-03
+
+### Novità
+
+- "Scrivici su WhatsApp" link on the client portal
+
 ## [1.10.5] — 2026-12-02
 
 ### Correzioni

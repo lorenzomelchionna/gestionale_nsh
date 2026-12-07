@@ -2,12 +2,11 @@ import axios from 'axios'
 import { create } from 'zustand'
 import { addDays, format } from 'date-fns'
 import {
-  getAbsencesInRange, getAppointmentsInRange, getBookingConfig,
+  getAbsencesInRange, getAppointmentsInRange, getChiusure,
   getCollaborators, getExtraDaysInRange,
 } from '@/services/api'
-import { useAuthStore } from '@/store/authStore'
 import type {
-  Absence, Appointment, BookingConfig, Collaborator, ExtraWorkDay,
+  Absence, Appointment, BookingConfig, Chiusure, Collaborator, ExtraWorkDay,
 } from '@/types'
 import { CHIAVE_COPIA as CHIAVE } from './copia'
 export { cancellaCopia } from './copia'
@@ -48,6 +47,9 @@ export interface Copia {
   al: string          // yyyy-MM-dd
   appuntamenti: Appointment[]
   collaboratori?: Collaborator[]
+  chiusure?: Chiusure
+  /** Copie salvate prima del 2026-12-07 (solo admin): la configurazione
+      intera, da cui si leggono le chiusure finché non si rinnova. */
   configurazione?: BookingConfig
   assenze?: Absence[]
   straordinari?: ExtraWorkDay[]
@@ -94,16 +96,15 @@ export function erroreDiRete(e: unknown): boolean {
 }
 
 /** Rinnova la copia. Ogni pezzo per conto suo: se uno non arriva, resta
-    quello di prima. La configurazione la legge solo un admin: chiederla per
-    un collaboratore scriveva un «permesso negato» nel registro di sicurezza
-    a ogni giro, cioè ogni 5 minuti. */
+    quello di prima. Delle impostazioni del salone si salvano solo i giorni
+    di chiusura, che tutto lo staff può leggere. */
 export async function salvaCopia(oggi = new Date()): Promise<boolean> {
   const dal = format(addDays(oggi, -GIORNI_PRIMA), 'yyyy-MM-dd')
   const al = format(addDays(oggi, GIORNI_DOPO), 'yyyy-MM-dd')
-  const [appuntamenti, collaboratori, configurazione, assenze, straordinari] = await Promise.allSettled([
+  const [appuntamenti, collaboratori, chiusure, assenze, straordinari] = await Promise.allSettled([
     getAppointmentsInRange({ date_from: `${dal}T00:00:00`, date_to: `${al}T23:59:59` }),
     getCollaborators({ active_only: true }),
-    useAuthStore.getState().user?.role === 'admin' ? getBookingConfig() : Promise.resolve(undefined),
+    getChiusure(),
     getAbsencesInRange(dal, al),
     getExtraDaysInRange(dal, al),
   ])
@@ -117,7 +118,7 @@ export async function salvaCopia(oggi = new Date()): Promise<boolean> {
     dal, al,
     appuntamenti: appuntamenti.value.items,
     collaboratori: valore(collaboratori)?.items ?? precedente?.collaboratori,
-    configurazione: valore(configurazione) ?? precedente?.configurazione,
+    chiusure: valore(chiusure) ?? chiusureDaCopia(precedente),
     assenze: valore(assenze) ?? precedente?.assenze,
     straordinari: valore(straordinari) ?? precedente?.straordinari,
   }
@@ -163,6 +164,14 @@ export function appuntamentiFra(copia: Copia, da: string, a: string, collaborato
     return t >= inizio && t <= fine && (collaboratore == null || x.collaborator_id === collaboratore)
   })
   return { items, total: items.length, page: 1, page_size: items.length, pages: 1 }
+}
+
+/** Le chiusure dalla copia; da una copia vecchia, dalla configurazione intera. */
+export function chiusureDaCopia(copia: Copia | null): Chiusure | undefined {
+  if (!copia) return undefined
+  if (copia.chiusure) return copia.chiusure
+  const c = copia.configurazione
+  return c && { closed_weekdays: c.closed_weekdays, closed_dates: c.closed_dates ?? [] }
 }
 
 export function assenzeFra(copia: Copia, da: string, a: string) {

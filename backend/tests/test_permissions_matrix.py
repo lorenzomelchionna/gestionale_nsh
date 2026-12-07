@@ -138,6 +138,8 @@ EXPECTED_GUARDS = {
     ("POST", "/api/admin/team/me/password"): "staff",
     ("GET", "/api/admin/settings/booking"): "admin",
     ("PUT", "/api/admin/settings/booking"): "admin",
+    # Solo i giorni di chiusura, per il calendario del collaboratore (2026-12-07).
+    ("GET", "/api/admin/settings/chiusure"): "staff",
     ("GET", "/api/admin/waitlist"): "admin",
     ("POST", "/api/admin/waitlist"): "admin",
     ("DELETE", "/api/admin/waitlist/{entry_id}"): "admin",

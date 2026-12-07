@@ -51,3 +51,12 @@ class BookingConfigOut(BaseModel):
     whatsapp_booking_message: Optional[str] = None
     whatsapp_reminder_message: Optional[str] = None
     updated_at: datetime
+
+
+class ChiusureOut(BaseModel):
+    """Solo i giorni di chiusura: la parte della configurazione che serve a
+    tutto lo staff (`GET /api/admin/settings/chiusure`)."""
+    model_config = {"from_attributes": True}
+
+    closed_weekdays: list[int] = [0, 1]
+    closed_dates: list[ChiusuraSalone] = []

@@ -177,6 +177,9 @@ EXPECTED_GUARDS = {
     ("POST", "/api/public/whatsapp/webhook"): "public",
     # Chiamata da Twilio, protetta dalla firma come il webhook qui sopra.
     ("POST", "/api/public/whatsapp/stato"): "public",
+    # Chiamata da Brevo: il controllo è il segreto nell'header Authorization,
+    # dentro l'handler; spenta (404) finché il segreto non è configurato.
+    ("POST", "/api/public/email/stato"): "public",
     ("GET", "/api/public/collaborators"): "public",
     # Unauthenticated by necessity: an <img> tag cannot send an Authorization
     # header. The control is the 32-byte token in the path — unguessable and

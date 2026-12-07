@@ -172,26 +172,92 @@ CODICI_TWILIO = {
 }
 
 
-async def aggiorna_stato(
-    db: AsyncSession, id_fornitore: str, stato_twilio: str, codice_errore: Optional[str],
+async def _avanza(
+    db: AsyncSession, canale: str, ids: list[str], nuovo: str, errore: Optional[str],
 ) -> bool:
-    """Aggiorna la riga del messaggio. `False` se non è nel registro (un
-    messaggio di prima del registro, o già cancellato dalla pulizia)."""
-    nuovo = _DA_TWILIO.get((stato_twilio or "").lower())
-    if not nuovo:
-        return False
+    """Porta avanti lo stato della riga di quel canale che ha uno di questi
+    `id_fornitore` (il canale evita che un id di un fornitore tocchi una riga
+    dell'altro).
+    `False` se non è nel registro (un messaggio di prima del registro, o già
+    cancellato dalla pulizia)."""
     riga = (await db.execute(
-        select(RegistroMessaggio).where(RegistroMessaggio.id_fornitore == id_fornitore)
+        select(RegistroMessaggio).where(
+            RegistroMessaggio.canale == canale, RegistroMessaggio.id_fornitore.in_(ids),
+        ).limit(1)
     )).scalar_one_or_none()
     if riga is None:
         return False
     if _RANGO.get(nuovo, 0) > _RANGO.get(riga.stato, 0):
         riga.stato = nuovo
         riga.stato_aggiornato_il = datetime.now(timezone.utc)
-        if nuovo == "non_consegnato" and codice_errore:
-            riga.errore = f"{codice_errore}: {CODICI_TWILIO.get(codice_errore, 'vedi codice Twilio')}"
+        if nuovo == "non_consegnato" and errore:
+            riga.errore = errore[:1000]
     await db.flush()
     return True
+
+
+async def aggiorna_stato(
+    db: AsyncSession, id_fornitore: str, stato_twilio: str, codice_errore: Optional[str],
+) -> bool:
+    """Stato di un WhatsApp, dal callback di Twilio."""
+    nuovo = _DA_TWILIO.get((stato_twilio or "").lower())
+    if not nuovo:
+        return False
+    errore = (
+        f"{codice_errore}: {CODICI_TWILIO.get(codice_errore, 'vedi codice Twilio')}"
+        if codice_errore else None
+    )
+    return await _avanza(db, "whatsapp", [id_fornitore], nuovo, errore)
+
+
+# ── Stato di consegna (email, dal webhook di Brevo) ────────────────────
+
+# Solo gli eventi che dicono se l'email è arrivata. Fuori di proposito:
+# - aperture e clic: si misurano con un pixel di tracciamento, che dice poco
+#   (Apple Mail le «apre» tutte da sé) e dice troppo (quando e dove la
+#   cliente ha letto). Non servono a rispondere a «mi è arrivata?».
+# - `soft_bounce` e `deferred`: Brevo ritenta da solo; se poi arriva, arriva
+#   `delivered`, se rinuncia arriva un `hard_bounce` o un `blocked`.
+# - `spam` (la cliente l'ha segnalata) e `unsubscribed`: l'email era arrivata.
+_DA_BREVO = {
+    "delivered": "consegnato",
+    "hard_bounce": "non_consegnato",
+    "invalid_email": "non_consegnato",
+    "blocked": "non_consegnato",
+    "error": "non_consegnato",
+}
+
+_MOTIVI_BREVO = {
+    "hard_bounce": "Indirizzo inesistente o casella che rifiuta la posta",
+    "invalid_email": "Indirizzo email non valido",
+    "blocked": "Bloccata da Brevo (indirizzo che in passato ha rimbalzato o si è disiscritto)",
+    "error": "Errore di Brevo nell'invio",
+}
+
+
+def _ids_brevo(message_id: str) -> list[str]:
+    """Brevo restituisce il `messageId` fra parentesi angolari (`<…@…>`) e
+    nei webhook a volte lo manda senza: si cercano entrambe le forme."""
+    nudo = message_id.strip().strip("<>")
+    return [nudo, f"<{nudo}>"]
+
+
+async def aggiorna_stato_email(db: AsyncSession, evento: dict) -> bool:
+    """Stato di un'email, da un evento del webhook transazionale di Brevo."""
+    if not isinstance(evento, dict):
+        return False
+    nome = str(evento.get("event") or "").lower()
+    message_id = evento.get("message-id")
+    nuovo = _DA_BREVO.get(nome)
+    if not nuovo or not isinstance(message_id, str) or not message_id.strip():
+        return False
+    errore = None
+    if nuovo == "non_consegnato":
+        errore = _MOTIVI_BREVO[nome]
+        motivo = evento.get("reason")
+        if isinstance(motivo, str) and motivo.strip():
+            errore = f"{errore} — {motivo.strip()}"
+    return await _avanza(db, "email", _ids_brevo(message_id), nuovo, errore)
 
 
 async def pulisci(db: AsyncSession, adesso: Optional[datetime] = None) -> int:

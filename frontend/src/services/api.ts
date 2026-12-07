@@ -2,7 +2,7 @@ import axios from 'axios'
 import type {
   TokenResponse, User, Collaborator, CollaboratorSchedule,
   Client, Service, Appointment, Product, ProductMovement,
-  Payment, Expense, Absence, ExtraWorkDay, BookingConfig, DashboardStats,
+  Payment, Expense, Absence, ExtraWorkDay, BookingConfig, Chiusure, DashboardStats,
   PaginatedResponse, VoceRegistro,
 } from '@/types'
 
@@ -404,6 +404,10 @@ export const deleteExtraWorkDay = (id: number) =>
 
 export const getBookingConfig = () =>
   api.get<BookingConfig>('/admin/settings/booking').then(r => r.data)
+
+/** Giorni di chiusura del salone, leggibili da tutto lo staff. */
+export const getChiusure = () =>
+  api.get<Chiusure>('/admin/settings/chiusure').then(r => r.data)
 
 export const updateBookingConfig = (data: Partial<BookingConfig>) =>
   api.put<BookingConfig>('/admin/settings/booking', data).then(r => r.data)

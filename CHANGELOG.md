@@ -8,6 +8,12 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.12.1] — 2026-12-07
+
+### Correzioni
+
+- collaborator calendar now knows the salon's closed days
+
 ## [1.12.0] — 2026-12-07
 
 ### Novità

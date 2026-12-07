@@ -12,11 +12,11 @@ import {
 import {
   getAppointmentsInRange, getCollaborators, confirmAppointment,
   rejectAppointment, completeAppointment, cancelAppointment, checkoutAppointment,
-  createAppointment, getAllClients, getServices, updateAppointment, getAbsences, getBookingConfig,
+  createAppointment, getAllClients, getServices, updateAppointment, getAbsences, getChiusure,
   createClient, getAbsencesInRange, getExtraDaysInRange,
 } from '@/services/api'
 import {
-  appuntamentiFra, assenzeFra, conRiserva, copre, straordinariFra,
+  appuntamentiFra, assenzeFra, chiusureDaCopia, conRiserva, copre, straordinariFra,
 } from '@/offline/agenda'
 import { errorText } from '@/components/admin/ClientFormSheet'
 import type { Absence, Appointment, ChiusuraSalone, Client, Collaborator, ExtraWorkDay } from '@/types'
@@ -306,15 +306,14 @@ export default function CalendarPage() {
     ),
   })
 
-  // Solo admin, come la rotta: a un collaboratore il server risponde 403 e
-  // scrive un «permesso negato» nel registro di sicurezza. Senza, la griglia
-  // usa i giorni di chiusura di default, come ha sempre fatto per loro.
-  const isAdmin = useAuthStore(s => s.user?.role === 'admin')
-  const { data: bookingConfig } = useQuery({
-    queryKey: ['booking-config'],
-    enabled: isAdmin,
+  // Giorni di chiusura, per tutto lo staff. Fino al 2026-12-07 si leggevano
+  // dalla configurazione intera, che è da admin: il collaboratore ripiegava
+  // sui default (domenica e lunedì, niente ferie né festivi) e poteva
+  // prenotare a salone chiuso.
+  const { data: chiusure } = useQuery({
+    queryKey: ['chiusure'],
     networkMode: 'always',
-    queryFn: () => conRiserva(getBookingConfig, c => c.configurazione),
+    queryFn: () => conRiserva(getChiusure, chiusureDaCopia),
   })
 
   // Cancelled/rejected appointments free up their slot: hide them so the
@@ -699,8 +698,8 @@ export default function CalendarPage() {
         <CreateAppointmentModal
           initialSlot={newApptSlot}
           collaborators={collaborators}
-          closedWeekdays={bookingConfig?.closed_weekdays ?? [0, 1]}
-          closedDates={bookingConfig?.closed_dates ?? []}
+          closedWeekdays={chiusure?.closed_weekdays ?? [0, 1]}
+          closedDates={chiusure?.closed_dates ?? []}
           onClose={() => { setShowCreateModal(false); setNewApptSlot(null) }}
           onCreated={() => { invalidate(); setShowCreateModal(false); setNewApptSlot(null) }}
         />

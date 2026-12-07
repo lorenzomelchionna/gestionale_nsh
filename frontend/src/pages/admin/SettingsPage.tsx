@@ -94,6 +94,7 @@ export default function SettingsPage() {
     mutationFn: updateBookingConfig,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['booking-config'] })
+      qc.invalidateQueries({ queryKey: ['chiusure'] })
       setSaved(true)
       setTimeout(() => setSaved(false), 2500)
     },

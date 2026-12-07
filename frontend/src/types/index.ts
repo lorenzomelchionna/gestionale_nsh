@@ -259,6 +259,13 @@ export interface ChiusuraSalone {
   nota: string
 }
 
+/** Solo i giorni di chiusura: quello che il calendario chiede per tutto lo
+    staff (`GET /admin/settings/chiusure`). */
+export interface Chiusure {
+  closed_weekdays: number[]
+  closed_dates: ChiusuraSalone[]
+}
+
 export interface BookingConfig {
   id: number
   is_enabled: boolean

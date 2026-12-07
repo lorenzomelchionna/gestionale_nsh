@@ -50,7 +50,8 @@ class RegistroMessaggio(Base):
     # WhatsApp: `template` o `testo_libero` — cambia quanto costa.
     formato: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     # `inviato`, poi per WhatsApp `consegnato` / `letto` / `non_consegnato`
-    # quando Twilio lo comunica; `errore` se non è partito proprio.
+    # quando Twilio lo comunica, per le email `consegnato` / `non_consegnato`
+    # quando lo comunica Brevo; `errore` se non è partito proprio.
     stato: Mapped[str] = mapped_column(String(20), nullable=False)
     errore: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # SID Twilio o messageId Brevo: è la chiave con cui arriva lo stato.

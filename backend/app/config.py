@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # Brevo HTTP API (preferred on hosts that block outbound SMTP, e.g. Railway).
     # When set, email is sent via HTTPS instead of SMTP.
     BREVO_API_KEY: str = ""
+    # Il segreto che Brevo manda come `Authorization: Bearer …` sul webhook
+    # degli stati delle email (`/api/public/email/stato`). Vuoto = webhook
+    # spento (404), e il registro resta a «inviato» per le email.
+    BREVO_WEBHOOK_TOKEN: str = ""
 
     # App
     APP_ENV: str = "development"

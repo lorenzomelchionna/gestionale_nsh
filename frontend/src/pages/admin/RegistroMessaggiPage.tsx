@@ -62,7 +62,9 @@ const chi = (v: VoceRegistro) => v.cliente_nome || v.destinatario
  * Esiste per rispondere a «mi avete mandato la conferma?» e «perché non mi è
  * arrivato niente?» senza aprire Twilio e Brevo. Per WhatsApp lo stato si
  * aggiorna da solo quando Twilio lo comunica (consegnato, letto, non
- * consegnato col motivo); per le email si sa solo se Brevo l'ha accettata.
+ * consegnato col motivo); per le email quando lo comunica Brevo (consegnata,
+ * non consegnata col motivo). «Letto» vale solo per WhatsApp: le aperture
+ * delle email non si tracciano.
  *
  * Solo admin: numeri, indirizzi e testi di tutte le clienti in un posto solo.
  * Le righe si cancellano da sole dopo sei mesi.

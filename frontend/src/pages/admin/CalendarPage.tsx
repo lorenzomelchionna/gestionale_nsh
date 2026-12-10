@@ -377,12 +377,15 @@ export default function CalendarPage() {
   // Mutations
   const invalidate = () => qc.invalidateQueries({ queryKey: ['appointments'] })
 
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin')
   const moveMut = useMutation({
-    mutationFn: ({ id, start_time, end_time, collaborator_id }: {
-      id: number; start_time: string; end_time: string; collaborator_id: number
-    }) => updateAppointment(id, { start_time, end_time, collaborator_id }),
+    mutationFn: ({ id, start_time, end_time, collaborator_id, forza }: {
+      id: number; start_time: string; end_time: string; collaborator_id: number; forza?: boolean
+    }) => updateAppointment(id, { start_time, end_time, collaborator_id }, forza),
     onSuccess: invalidate,
   })
+  // 409 sul giorno: il salone è chiuso. Un admin può confermare e forzare.
+  const moveChiuso = moveMut.isError && (moveMut.error as { response?: { status?: number } })?.response?.status === 409
 
   const handleDrop = useCallback((dropDate: Date, collaboratorId: number, relativeY: number) => {
     const ds = dragState.current
@@ -712,28 +715,31 @@ export default function CalendarPage() {
         const collabChanged = pendingMove.collaboratorId !== pendingMove.originalCollaboratorId
         return (
           <Sheet
-            onClose={() => setPendingMove(null)}
+            onClose={() => { setPendingMove(null); moveMut.reset() }}
             title="Sposta appuntamento"
             size="sm"
             footer={
               <>
-                <button className="btn-secondary btn-sm" onClick={() => setPendingMove(null)}>
+                <button className="btn-secondary btn-sm" onClick={() => { setPendingMove(null); moveMut.reset() }}>
                   Annulla
                 </button>
-                <button
-                  className="btn-primary btn-sm"
-                  disabled={moveMut.isPending}
-                  onClick={() => {
-                    moveMut.mutate({
-                      id: pendingMove.id,
-                      start_time: pendingMove.start.toISOString(),
-                      end_time: pendingMove.end.toISOString(),
-                      collaborator_id: pendingMove.collaboratorId,
-                    }, { onSuccess: () => setPendingMove(null) })
-                  }}
-                >
-                  {moveMut.isPending ? 'Salvataggio...' : 'Conferma'}
-                </button>
+                {!(moveChiuso && !isAdmin) && (
+                  <button
+                    className="btn-primary btn-sm"
+                    disabled={moveMut.isPending}
+                    onClick={() => {
+                      moveMut.mutate({
+                        id: pendingMove.id,
+                        start_time: pendingMove.start.toISOString(),
+                        end_time: pendingMove.end.toISOString(),
+                        collaborator_id: pendingMove.collaboratorId,
+                        forza: moveChiuso && isAdmin,
+                      }, { onSuccess: () => setPendingMove(null) })
+                    }}
+                  >
+                    {moveMut.isPending ? 'Salvataggio...' : moveChiuso ? 'Sposta comunque' : 'Conferma'}
+                  </button>
+                )}
               </>
             }
           >
@@ -750,6 +756,12 @@ export default function CalendarPage() {
                   <span className="font-medium text-foreground">
                     {fromCollab?.first_name ?? '–'} → {toCollab?.first_name ?? '–'}
                   </span>
+                </p>
+              )}
+              {moveMut.isError && (
+                <p className="text-danger">
+                  {errorText(moveMut.error)}
+                  {moveChiuso && isAdmin && ' Come admin puoi spostarlo comunque.'}
                 </p>
               )}
             </div>
@@ -1731,6 +1743,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   onCreated: () => void
 }) {
   const qc = useQueryClient()
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin')
   const [clientSearch, setClientSearch] = useState('')
   const [clientDropdownOpen, setClientDropdownOpen] = useState(false)
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null)
@@ -1833,7 +1846,8 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   })
 
   const createMut = useMutation({
-    mutationFn: createAppointment,
+    mutationFn: ({ dati, forza }: { dati: Parameters<typeof createAppointment>[0]; forza: boolean }) =>
+      createAppointment(dati, forza),
     onSuccess: onCreated,
   })
 
@@ -1857,14 +1871,24 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
     || (computedEnd !== '' && computedEnd.slice(11, 16) > chiusura)
   const afterLate = computedEnd !== '' && computedEnd.slice(11, 16) > `${LATE_HOUR}:00`
 
+  // Chiusura del salone per data (ferie, festivi): la fa rispettare il
+  // server. Un admin conferma e forza, un collaboratore non può prenotare.
+  const salonChiuso = closedDates.some(c => {
+    const iso = format(selectedDate, 'yyyy-MM-dd')
+    return c.dal <= iso && iso <= c.al
+  })
+
   const doCreate = () => {
     createMut.mutate({
-      client_id: selectedClientId!,
-      collaborator_id: selectedCollabId,
-      start_time: new Date(startTime).toISOString(),
-      end_time: new Date(computedEnd).toISOString(),
-      service_ids: selectedServiceIds,
-      notes: notes || undefined,
+      dati: {
+        client_id: selectedClientId!,
+        collaborator_id: selectedCollabId,
+        start_time: new Date(startTime).toISOString(),
+        end_time: new Date(computedEnd).toISOString(),
+        service_ids: selectedServiceIds,
+        notes: notes || undefined,
+      },
+      forza: salonChiuso && isAdmin,
     })
   }
 
@@ -2291,7 +2315,9 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
               <p className="font-medium">
                 {permitOverlap && !isClosedDay(selectedDate)
                   ? `⚠ L'orario cade in un'assenza del collaboratore (${permitOverlap.start_time!.slice(0, 5)}–${permitOverlap.end_time!.slice(0, 5)}). Vuoi procedere comunque?`
-                  : '⚠ Il salone è chiuso in questa data. Vuoi procedere comunque?'}
+                  : salonChiuso && !isAdmin
+                    ? '⚠ Il salone è chiuso in questa data: solo un admin può prenotarla.'
+                    : '⚠ Il salone è chiuso in questa data. Vuoi procedere comunque?'}
               </p>
               <div className="flex gap-2">
                 <button
@@ -2301,16 +2327,20 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
                 >
                   Annulla
                 </button>
-                <button
+                {!(salonChiuso && !isAdmin) && <button
                   type="button"
                   onClick={doCreate}
                   disabled={createMut.isPending}
                   className="flex-1 bg-primary hover:bg-primary text-white text-sm py-1 font-medium transition-colors disabled:opacity-60"
                 >
                   {createMut.isPending ? 'Salvataggio...' : 'Sì, crea comunque'}
-                </button>
+                </button>}
               </div>
             </div>
+          )}
+
+          {createMut.isError && (
+            <p className="text-sm text-danger">{errorText(createMut.error)}</p>
           )}
 
           {!confirmClosed && (

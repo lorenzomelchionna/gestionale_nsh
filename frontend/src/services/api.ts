@@ -265,11 +265,19 @@ export const createAppointment = (data: {
   client_id: number; collaborator_id: number;
   start_time: string; end_time: string;
   service_ids: number[]; notes?: string
-}) =>
-  api.post<Appointment>('/admin/appointments', data).then(r => r.data)
+}, forzaChiusura = false) =>
+  api.post<Appointment>('/admin/appointments', data, {
+    params: forzaChiusura ? { forza_chiusura: true } : undefined,
+  }).then(r => r.data)
 
-export const updateAppointment = (id: number, data: Partial<Appointment> & { service_ids?: number[] }) =>
-  api.put<Appointment>(`/admin/appointments/${id}`, data).then(r => r.data)
+/** `forzaChiusura`: solo un admin, per spostare in un giorno di chiusura
+    del salone (il server altrimenti risponde 409). */
+export const updateAppointment = (
+  id: number, data: Partial<Appointment> & { service_ids?: number[] }, forzaChiusura = false,
+) =>
+  api.put<Appointment>(`/admin/appointments/${id}`, data, {
+    params: forzaChiusura ? { forza_chiusura: true } : undefined,
+  }).then(r => r.data)
 
 export const confirmAppointment = (id: number) =>
   api.post<Appointment>(`/admin/appointments/${id}/confirm`).then(r => r.data)

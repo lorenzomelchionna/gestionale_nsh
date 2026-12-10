@@ -47,6 +47,8 @@ RESET_CHIESTO = "reset_password_chiesto"
 RESET_ESEGUITO = "reset_password_eseguito"
 # Nomi e telefoni di tutte le clienti di un periodo escono dal gestionale.
 ESPORTAZIONE = "esportazione_appuntamenti"
+# Un admin che prenota o sposta in un giorno di chiusura del salone, sapendolo.
+CHIUSURA_FORZATA = "appuntamento_in_chiusura"
 
 # Richieste che non finiscono nel registro: il check di salute di Railway
 # arriva ogni pochi secondi per sempre, e un registro fatto per il 99% di

@@ -12,7 +12,8 @@ from app.models.appointment import (
 from app.models.service import Service
 from app.models.client import Client
 from app.models.collaborator import Collaborator
-from app.models.user import User
+from app.models.booking_config import BookingConfig
+from app.models.user import User, UserRole
 from app.schemas.appointment import (
     AppointmentCheckout, AppointmentComplete, AppointmentCreate, AppointmentUpdate,
     AppointmentOut, AppointmentOutWithNames, AppointmentReject, AppointmentReschedule,
@@ -22,9 +23,10 @@ from app.services.vendite import scala_venduti
 from app.services import modifiche
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
-from app.utils.tempo import istante, istante_da_ingresso, oggi_salone
+from app.utils.tempo import istante, istante_da_ingresso, oggi_salone, ora_salone
+from app.services.availability import salone_chiuso
 from app.services.esporta import ESCLUSI, foglio_appuntamenti
-from app.audit import ESPORTAZIONE, evento
+from app.audit import CHIUSURA_FORZATA, ESPORTAZIONE, evento
 from datetime import time as ora_del_giorno
 
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
@@ -180,12 +182,56 @@ async def export_appointments(
     )
 
 
+# Query, non campo del corpo: è una decisione su questa richiesta, non un
+# dato dell'appuntamento.
+ForzaChiusura = Annotated[bool, Query(
+    description="Solo admin: prenota anche se il salone è chiuso quel giorno",
+)]
+
+
+async def _controlla_chiusura(
+    db: AsyncSession, inizio: datetime, utente: User, forza: bool,
+) -> None:
+    """Rifiuta un appuntamento in un giorno di chiusura del salone.
+
+    Fino al 2026-12-10 lo controllava solo la finestra «Nuovo appuntamento»,
+    e con un «Sì, crea comunque» che valeva per chiunque: un collaboratore,
+    una pagina rimasta aperta con un bundle vecchio o una chiamata diretta
+    prenotavano a salone chiuso. Ora decide il server.
+
+    Un admin può forzare (un'apertura straordinaria decisa all'ultimo), e la
+    forzatura resta nel registro di sicurezza. Un collaboratore no: chiude il
+    salone chi ne gestisce le impostazioni.
+
+    Conta solo `closed_dates`, come nel calcolo della disponibilità: i giorni
+    della settimana li decidono gli orari dei collaboratori e i giorni
+    straordinari, che possono aprire anche un lunedì.
+    """
+    giorno = ora_salone(istante_da_ingresso(inizio)).date()
+    cfg = (await db.execute(select(BookingConfig).limit(1))).scalar_one_or_none()
+    if not salone_chiuso(cfg, giorno):
+        return
+    if forza and utente.role == UserRole.admin:
+        evento(CHIUSURA_FORZATA, giorno=giorno.isoformat())
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"Il salone è chiuso il {giorno:%d/%m/%Y}."
+            + (" Solo un admin può prenotare in un giorno di chiusura."
+               if utente.role != UserRole.admin else "")
+        ),
+    )
+
+
 @router.post("", response_model=AppointmentOutWithNames, status_code=status.HTTP_201_CREATED)
 async def create_appointment(
     payload: AppointmentCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
+    forza_chiusura: ForzaChiusura = False,
 ):
+    await _controlla_chiusura(db, payload.start_time, current_user, forza_chiusura)
     # Validate services exist
     services = []
     for sid in payload.service_ids:
@@ -238,9 +284,16 @@ async def update_appointment(
     payload: AppointmentUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
+    forza_chiusura: ForzaChiusura = False,
 ):
     a = await _load_appointment(db, appointment_id)
     dati = payload.model_dump(exclude_unset=True, exclude={"service_ids"})
+    # Solo se cambia giorno: correggere le note di un appuntamento già preso
+    # in un giorno poi chiuso non deve diventare impossibile.
+    if dati.get("start_time") is not None:
+        nuovo = ora_salone(istante_da_ingresso(dati["start_time"])).date()
+        if nuovo != ora_salone(a.start_time).date():
+            await _controlla_chiusura(db, dati["start_time"], current_user, forza_chiusura)
     # Se l'orario cambia, il promemoria già mandato era per l'orario vecchio:
     # senza questo, `reminder_sent` restava `True` e per il nuovo orario non
     # ne sarebbe partito uno nuovo — silenzioso, perché la modifica va comunque

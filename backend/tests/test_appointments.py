@@ -5,11 +5,12 @@ Covers the status machine and the rule that a cancelled or rejected slot
 becomes bookable again — a bug that was fixed in the calendar and must not
 regress on the API side either.
 """
+import logging
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from tests.conftest import auth
+from tests.conftest import auth, giorno_lavorativo
 
 
 def next_weekday(target: int, weeks_ahead: int = 1) -> date:
@@ -262,3 +263,109 @@ class TestListing:
         resp = await client.get("/api/admin/appointments/pending", headers=auth(admin_tokens))
         assert resp.status_code == 200
         assert resp.json() == [], "gli appuntamenti creati dal salone non sono 'in attesa'"
+
+
+class TestChiusureDelSalone:
+    """Un giorno di chiusura lo fa rispettare il server, non solo la finestra.
+
+    Fino al 2026-12-10 l'API accettava tutto: la data la controllava solo
+    «Nuovo appuntamento», con un «crea comunque» aperto anche ai collaboratori.
+    Regola: il collaboratore riceve 409; l'admin può forzare con
+    `?forza_chiusura=true`, e la forzatura finisce nel registro di sicurezza.
+    """
+
+    @pytest.fixture
+    async def chiuso(self, db, booking_config, workday):
+        booking_config.closed_dates = [
+            {"dal": workday.isoformat(), "al": workday.isoformat(), "nota": "Prova"}
+        ]
+        await db.commit()
+        return workday
+
+    async def test_collaboratore_rifiutato(
+        self, client, collab_tokens, collaborator, service, other_client, chiuso
+    ):
+        resp = await create_appointment(
+            client, collab_tokens, collaborator, service, other_client.id, chiuso, 10
+        )
+        assert resp.status_code == 409
+        assert "chiuso" in resp.json()["detail"]
+
+    async def test_collaboratore_non_puo_forzare(
+        self, client, collab_tokens, collaborator, service, other_client, chiuso
+    ):
+        resp = await client.post(
+            "/api/admin/appointments", headers=auth(collab_tokens),
+            params={"forza_chiusura": "true"},
+            json={
+                "client_id": other_client.id, "collaborator_id": collaborator.id,
+                "start_time": at(chiuso, 10), "end_time": at(chiuso, 11),
+                "service_ids": [service.id],
+            },
+        )
+        assert resp.status_code == 409
+
+    async def test_admin_senza_forzare_rifiutato(
+        self, client, admin_tokens, collaborator, service, other_client, chiuso
+    ):
+        resp = await create_appointment(
+            client, admin_tokens, collaborator, service, other_client.id, chiuso, 10
+        )
+        assert resp.status_code == 409
+
+    async def test_admin_forza_e_resta_nel_log(
+        self, client, admin_tokens, collaborator, service, other_client, chiuso, caplog
+    ):
+        with caplog.at_level(logging.INFO):
+            resp = await client.post(
+                "/api/admin/appointments", headers=auth(admin_tokens),
+                params={"forza_chiusura": "true"},
+                json={
+                    "client_id": other_client.id, "collaborator_id": collaborator.id,
+                    "start_time": at(chiuso, 10), "end_time": at(chiuso, 11),
+                    "service_ids": [service.id],
+                },
+            )
+        assert resp.status_code == 201, resp.text
+        assert "appuntamento_in_chiusura" in caplog.text
+
+    async def test_giorno_aperto_non_cambia_niente(
+        self, client, collab_tokens, collaborator, service, other_client, chiuso
+    ):
+        altro = giorno_lavorativo(chiuso + timedelta(days=1))
+        resp = await create_appointment(
+            client, collab_tokens, collaborator, service, other_client.id, altro, 10
+        )
+        assert resp.status_code == 201, resp.text
+
+    async def test_spostare_in_chiusura_rifiutato(
+        self, client, admin_tokens, collab_tokens, collaborator, service, other_client, chiuso
+    ):
+        altro = giorno_lavorativo(chiuso + timedelta(days=1))
+        creato = await create_appointment(
+            client, admin_tokens, collaborator, service, other_client.id, altro, 10
+        )
+        resp = await client.put(
+            f"/api/admin/appointments/{creato.json()['id']}", headers=auth(collab_tokens),
+            json={"start_time": at(chiuso, 10), "end_time": at(chiuso, 11)},
+        )
+        assert resp.status_code == 409
+
+    async def test_modificare_note_in_giorno_chiuso_si_puo(
+        self, client, db, admin_tokens, collab_tokens, collaborator, service,
+        other_client, booking_config, workday
+    ):
+        """Un appuntamento preso prima che il giorno venisse chiuso resta modificabile."""
+        creato = await create_appointment(
+            client, admin_tokens, collaborator, service, other_client.id, workday, 10
+        )
+        booking_config.closed_dates = [
+            {"dal": workday.isoformat(), "al": workday.isoformat(), "nota": ""}
+        ]
+        await db.commit()
+        resp = await client.put(
+            f"/api/admin/appointments/{creato.json()['id']}", headers=auth(collab_tokens),
+            json={"notes": "spostare a un altro giorno", "start_time": at(workday, 11),
+                  "end_time": at(workday, 12)},
+        )
+        assert resp.status_code == 200, resp.text

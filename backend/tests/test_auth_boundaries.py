@@ -25,6 +25,7 @@ STAFF_ENDPOINTS = [
     "/api/admin/clients",
     "/api/admin/services",
     "/api/admin/collaborators",
+    "/api/admin/settings/chiusure",
 ]
 
 ADMIN_ONLY_ENDPOINTS = [

@@ -296,6 +296,11 @@ export interface PaginatedResponse<T> {
 
 export interface DashboardStats {
   period: string
+  /** Primo e ultimo giorno del periodo ("yyyy-MM-dd"). */
+  dal: string
+  al: string
+  /** Il periodo contiene oggi: i conti arrivano fino ad adesso. */
+  in_corso: boolean
   total_revenue: number
   cash_revenue: number
   card_revenue: number

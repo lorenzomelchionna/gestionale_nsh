@@ -2,6 +2,11 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import {
+  addDays, addMonths, addWeeks, addYears, endOfMonth, endOfWeek, endOfYear,
+  format, isAfter, startOfDay, startOfMonth, startOfWeek, startOfYear,
+} from 'date-fns'
+import { it } from 'date-fns/locale'
+import {
   AreaChart, Area, BarChart, Bar as RBar, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, Legend,
 } from 'recharts'
@@ -13,7 +18,7 @@ import clsx from 'clsx'
 type Period = 'today' | 'week' | 'month' | 'year'
 
 const PERIOD_OPTIONS: { value: Period; label: string }[] = [
-  { value: 'today', label: 'Oggi' },
+  { value: 'today', label: 'Giorno' },
   { value: 'week', label: 'Settimana' },
   { value: 'month', label: 'Mese' },
   { value: 'year', label: 'Anno' },
@@ -42,9 +47,46 @@ const LEDGER_DARK = {
   edge:  'hsl(28, 18%, 26%)',
 }
 
+/** Primo e ultimo giorno del periodo che contiene `rif`, come li calcola il
+    server (`estremi_periodo`): settimana da lunedì a domenica. */
+function estremi(period: Period, rif: Date): [Date, Date] {
+  if (period === 'today') return [rif, rif]
+  if (period === 'week') return [startOfWeek(rif, { weekStartsOn: 1 }), endOfWeek(rif, { weekStartsOn: 1 })]
+  if (period === 'month') return [startOfMonth(rif), endOfMonth(rif)]
+  return [startOfYear(rif), endOfYear(rif)]
+}
+
+const SPOSTA: Record<Period, (d: Date, n: number) => Date> = {
+  today: addDays, week: addWeeks, month: addMonths, year: addYears,
+}
+
+function etichetta(period: Period, rif: Date, inCorso: boolean): string {
+  const [dal, al] = estremi(period, rif)
+  if (period === 'today') {
+    return inCorso ? `Oggi, ${format(rif, 'EEE d MMM', { locale: it })}` : format(rif, 'EEEE d MMMM yyyy', { locale: it })
+  }
+  if (period === 'week') {
+    const stessoMese = dal.getMonth() === al.getMonth()
+    return `${format(dal, stessoMese ? 'd' : 'd MMM', { locale: it })} – ${format(al, 'd MMM yyyy', { locale: it })}`
+  }
+  if (period === 'month') return format(rif, 'MMMM yyyy', { locale: it })
+  return format(rif, 'yyyy')
+}
+
 export default function DashboardPage() {
   const [period, setPeriod] = useState<Period>('today')
-  const [year, setYear] = useState(new Date().getFullYear())
+  // Un giorno del periodo mostrato: cambiando periodo si resta lì (dal
+  // 18 novembre, «Mese» apre novembre). Prima si vedeva solo quello in corso.
+  const [rif, setRif] = useState(() => startOfDay(new Date()))
+  const oggi = startOfDay(new Date())
+  const [, fine] = estremi(period, rif)
+  const inCorso = !isAfter(oggi, fine)
+  const year = rif.getFullYear()
+  const giorno = format(rif, 'yyyy-MM-dd')
+  const sposta = (n: number) => {
+    const nuovo = SPOSTA[period](rif, n)
+    setRif(isAfter(nuovo, oggi) ? oggi : nuovo)
+  }
   const isDark = useUIStore(s => s.isDark)
 
   const ink = isDark ? LEDGER_DARK : LEDGER_LIGHT
@@ -58,13 +100,13 @@ export default function DashboardPage() {
   }
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['dashboard-stats', period],
-    queryFn: () => getDashboardStats(period),
+    queryKey: ['dashboard-stats', period, giorno],
+    queryFn: () => getDashboardStats(period, giorno),
   })
 
   const { data: chartData } = useQuery({
-    queryKey: ['revenue-chart'],
-    queryFn: () => getRevenueChart(30),
+    queryKey: ['revenue-chart', inCorso ? null : format(fine, 'yyyy-MM-dd')],
+    queryFn: () => getRevenueChart(30, inCorso ? undefined : format(fine, 'yyyy-MM-dd')),
     enabled: period !== 'year',
   })
 
@@ -80,32 +122,34 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="Dashboard"
-        action={
-          period === 'year' ? (
-            <div className="flex items-center gap-1 justify-center">
-              <button onClick={() => setYear(y => y - 1)} className="btn-icon" aria-label="Anno precedente">
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="text-sm font-semibold text-foreground w-12 text-center tabular-nums">
-                {year}
-              </span>
-              <button
-                onClick={() => setYear(y => Math.min(y + 1, new Date().getFullYear()))}
-                disabled={year >= new Date().getFullYear()}
-                className="btn-icon disabled:opacity-30"
-                aria-label="Anno successivo"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          ) : undefined
-        }
-      />
+      <PageHeader title="Dashboard" />
 
       {/* Period picker scrolls sideways on narrow phones instead of wrapping. */}
       <Segmented options={PERIOD_OPTIONS} value={period} onChange={setPeriod} />
+
+      {/* Avanti e indietro nel tempo, per ogni periodo. Non oltre quello in
+          corso: un periodo che non è cominciato non ha niente da contare. */}
+      <div className="flex items-center gap-1">
+        <button onClick={() => sposta(-1)} className="btn-icon" aria-label="Periodo precedente">
+          <ChevronLeft className="w-4 h-4" />
+        </button>
+        <span className="text-sm font-semibold text-foreground min-w-[11rem] text-center tabular-nums first-letter:uppercase">
+          {etichetta(period, rif, inCorso)}
+        </span>
+        <button
+          onClick={() => sposta(1)}
+          disabled={inCorso}
+          className="btn-icon disabled:opacity-30"
+          aria-label="Periodo successivo"
+        >
+          <ChevronRight className="w-4 h-4" />
+        </button>
+        {!inCorso && (
+          <button onClick={() => setRif(oggi)} className="btn-secondary btn-sm ml-2">
+            Oggi
+          </button>
+        )}
+      </div>
 
       {/* KPI cards */}
       {isLoading ? (
@@ -158,7 +202,11 @@ export default function DashboardPage() {
           </div>
 
           <div className="panel p-5">
-            <h3 className="font-heading text-lg text-foreground border-b border-rule pb-2.5 mb-4">Incassi ultimi 30 giorni</h3>
+            <h3 className="font-heading text-lg text-foreground border-b border-rule pb-2.5 mb-4">
+              {inCorso
+                ? 'Incassi ultimi 30 giorni'
+                : `Incassi nei 30 giorni fino al ${format(fine, 'd MMM yyyy', { locale: it })}`}
+            </h3>
             <ResponsiveContainer width="100%" height={180} className="sm:!h-[220px]">
               <AreaChart data={chartData ?? []} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
                 <defs>

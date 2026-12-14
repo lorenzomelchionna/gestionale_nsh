@@ -422,11 +422,13 @@ export const updateBookingConfig = (data: Partial<BookingConfig>) =>
 
 // ── Dashboard ─────────────────────────────────────────────────────
 
-export const getDashboardStats = (period: 'today' | 'week' | 'month' | 'year') =>
-  api.get<DashboardStats>('/admin/dashboard/stats', { params: { period } }).then(r => r.data)
+/** `data`: un giorno del periodo da mostrare ("yyyy-MM-dd"); senza, quello in corso. */
+export const getDashboardStats = (period: 'today' | 'week' | 'month' | 'year', data?: string) =>
+  api.get<DashboardStats>('/admin/dashboard/stats', { params: { period, data } }).then(r => r.data)
 
-export const getRevenueChart = (days: number) =>
-  api.get<{ date: string; total: number }[]>('/admin/dashboard/revenue-chart', { params: { days } }).then(r => r.data)
+/** `finoAl`: ultimo giorno del grafico ("yyyy-MM-dd"); senza, fino ad adesso. */
+export const getRevenueChart = (days: number, finoAl?: string) =>
+  api.get<{ date: string; total: number }[]>('/admin/dashboard/revenue-chart', { params: { days, fino_al: finoAl } }).then(r => r.data)
 
 export interface YearlyChartEntry {
   month: string

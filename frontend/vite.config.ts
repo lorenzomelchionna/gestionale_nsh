@@ -9,7 +9,23 @@ import { readFileSync } from 'fs'
 const { version } = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'))
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    // `/versione.json`: la versione di questo build, che il gestionale aperto
+    // rilegge per accorgersi di un rilascio (`AvvisoVersione.tsx`). Scritto
+    // nel build e non in `public/`, così non può restare indietro.
+    {
+      name: 'versione-json',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'versione.json',
+          source: JSON.stringify({ versione: version }),
+        })
+      },
+    },
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(version),
   },

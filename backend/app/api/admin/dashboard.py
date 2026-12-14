@@ -1,6 +1,6 @@
 from typing import Annotated
 from datetime import datetime, date, time, timedelta, timezone
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, extract
 from app.database import get_db
@@ -14,6 +14,21 @@ from app.utils.tempo import adesso, colonna_ora_salone, istante, ora_salone
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 
+def estremi_periodo(period: str, rif: date) -> tuple[date, date]:
+    """Primo e ultimo giorno del giorno, della settimana (lunedì–domenica),
+    del mese o dell'anno che contiene `rif`."""
+    if period == "today":
+        return rif, rif
+    if period == "week":
+        lunedi = rif - timedelta(days=rif.weekday())
+        return lunedi, lunedi + timedelta(days=6)
+    if period == "month":
+        primo = rif.replace(day=1)
+        dopo = (primo + timedelta(days=32)).replace(day=1)
+        return primo, dopo - timedelta(days=1)
+    return rif.replace(month=1, day=1), rif.replace(month=12, day=31)
+
+
 @router.get("/stats")
 async def get_stats(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -21,6 +36,10 @@ async def get_stats(
     # `pattern` e non `regex`: stesso significato, ma `regex` è deprecato da
     # Pydantic v2 e FastAPI lo rimuoverà. Il vincolo non cambia.
     period: str = Query("today", pattern="^(today|week|month|year)$"),
+    # Un giorno qualunque del periodo da mostrare: il giorno, la settimana,
+    # il mese o l'anno che lo contiene. Senza, quello di oggi. Dal 2026-12-14:
+    # prima la dashboard sapeva mostrare solo il periodo in corso.
+    data: date | None = Query(None),
 ):
     # `oggi_salone()` e non `date.today()`/`datetime.now(timezone.utc).date()`:
     # il giorno di calendario del salone, non quello del processo. Sbagliavano
@@ -29,20 +48,23 @@ async def get_stats(
     # "oggi" e ricompariva in quello di ieri, che nessuno riapre più.
     now = adesso()
     oggi = ora_salone(now).date()
-    if period == "today":
-        giorno_da = giorno_a = oggi
-    elif period == "week":
-        giorno_da, giorno_a = oggi - timedelta(days=oggi.weekday()), oggi
-    elif period == "month":
-        giorno_da, giorno_a = oggi.replace(day=1), oggi
-    else:  # year
-        giorno_da, giorno_a = oggi.replace(month=1, day=1), oggi
+    rif = data or oggi
+    if rif > oggi:
+        raise HTTPException(status_code=400, detail="Il periodo non è ancora cominciato")
+    giorno_da, fine_periodo = estremi_periodo(period, rif)
+
+    if fine_periodo < oggi:
+        # Un periodo passato: tutto, fino all'ultimo giorno compreso.
+        giorno_a = fine_periodo
+        end = istante(giorno_a + timedelta(days=1), time.min)
+    else:
+        # Il periodo in corso, come sempre. "Oggi" copre l'intera giornata
+        # del salone, comprese le ore future; le altre finestre restano "da
+        # inizio periodo a adesso": un dato di domani non è ancora successo.
+        giorno_a = oggi
+        end = istante(oggi + timedelta(days=1), time.min) if period == "today" else now
 
     start = istante(giorno_da, time.min)
-    # "Oggi" copre l'intera giornata del salone, comprese le ore future — è il
-    # comportamento di sempre. Le altre finestre restano "da inizio periodo a
-    # adesso", non "a fine giornata": un dato di domani non è ancora successo.
-    end = istante(giorno_a + timedelta(days=1), time.min) if period == "today" else now
 
     # Payments in period
     pay_result = await db.execute(
@@ -89,6 +111,10 @@ async def get_stats(
 
     return {
         "period": period,
+        # Gli estremi veri del periodo, per l'intestazione della pagina.
+        "dal": giorno_da.isoformat(),
+        "al": fine_periodo.isoformat(),
+        "in_corso": fine_periodo >= oggi,
         "total_revenue": total_revenue,
         "cash_revenue": cash_revenue,
         "card_revenue": card_revenue,
@@ -106,10 +132,17 @@ async def revenue_chart(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
     days: int = Query(30, ge=7, le=365),
+    # Ultimo giorno del grafico, compreso: per un periodo passato i 30 giorni
+    # che finiscono lì. Senza, fino ad adesso, come sempre.
+    fino_al: date | None = Query(None),
 ):
     """Daily revenue for the last N days."""
-    end = datetime.now(timezone.utc)
-    start = end - timedelta(days=days)
+    if fino_al is None:
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(days=days)
+    else:
+        end = istante(fino_al + timedelta(days=1), time.min)
+        start = istante(fino_al - timedelta(days=days - 1), time.min)
 
     # `func.date()` su una colonna `timestamptz` taglia usando il `TimeZone`
     # di *sessione* del database — UTC su Railway — non quello del salone:
@@ -124,7 +157,7 @@ async def revenue_chart(
             func.date(giorno).label("day"),
             func.sum(Payment.amount).label("total"),
         )
-        .where(and_(Payment.date >= start, Payment.date <= end))
+        .where(and_(Payment.date >= start, Payment.date < end))
         .group_by(func.date(giorno))
         .order_by(func.date(giorno))
     )

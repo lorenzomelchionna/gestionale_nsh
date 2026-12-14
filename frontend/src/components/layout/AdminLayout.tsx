@@ -15,6 +15,7 @@ import { VERSIONE } from '@/config/version'
 import { INDIRIZZO } from '@/config/business'
 import Logo from '@/components/ui/Logo'
 import { AvvisoOffline, useAgendaOffline } from '@/offline/AvvisoOffline'
+import { AvvisoVersione } from '@/components/layout/AvvisoVersione'
 import clsx from 'clsx'
 
 type Badge = 'pending' | 'waitlist' | 'chat'
@@ -325,6 +326,7 @@ export default function AdminLayout() {
             </div>
           </header>
 
+          <AvvisoVersione />
           <AvvisoOffline />
 
           {/* Page content — bottom padding clears the mobile tab bar. */}

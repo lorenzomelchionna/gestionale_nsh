@@ -2,7 +2,7 @@ import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   format, addDays, startOfWeek, isSameDay, parseISO, addMinutes, differenceInMinutes,
-  startOfMonth, endOfMonth, getDaysInMonth, isWithinInterval, startOfDay, endOfDay, addMonths, subMonths
+  startOfMonth, endOfMonth, isWithinInterval, startOfDay, endOfDay,
 } from 'date-fns'
 import { it } from 'date-fns/locale'
 import {
@@ -21,6 +21,7 @@ import {
 import { errorText } from '@/components/admin/ClientFormSheet'
 import type { Absence, Appointment, ChiusuraSalone, Client, Collaborator, ExtraWorkDay } from '@/types'
 import Sheet from '@/components/ui/Sheet'
+import CalendarioMese from '@/components/ui/CalendarioMese'
 import { EmptyState, Segmented } from '@/components/ui'
 import clsx from 'clsx'
 import { serviceBlockStyle } from '@/utils/serviceColor'
@@ -255,6 +256,65 @@ export function orarioNelGiorno(giorno: Date, ore: string, minuti: string): Date
   return risultato
 }
 
+/**
+ * Il titolo dell'agenda («mar 15 dicembre 2026») è anche il pulsante che apre
+ * un mese da sfogliare: per prenotare a maggio non si deve premere › venti
+ * volte. In vista settimana porta alla settimana del giorno scelto.
+ */
+function SaltaAData({ data, onScegli, chiuso, etichetta }: {
+  data: Date
+  onScegli: (d: Date) => void
+  chiuso: (d: Date) => boolean
+  etichetta: string
+}) {
+  const [aperto, setAperto] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!aperto) return
+    const fuori = (e: MouseEvent | TouchEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setAperto(false)
+    }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAperto(false) }
+    document.addEventListener('mousedown', fuori)
+    document.addEventListener('touchstart', fuori)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', fuori)
+      document.removeEventListener('touchstart', fuori)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [aperto])
+
+  return (
+    <div ref={box} className="relative min-w-0">
+      <button
+        type="button"
+        onClick={() => setAperto(v => !v)}
+        aria-expanded={aperto}
+        aria-haspopup="dialog"
+        title="Vai a una data"
+        className="flex items-center gap-2 min-w-0 max-w-full px-1.5 py-1 rounded hover:bg-foreground/[0.05] transition-colors"
+      >
+        {/* first-letter, not `capitalize`: Italian month names stay lowercase. */}
+        <h2 className="font-heading text-[19px] leading-tight tracking-[0.03em] text-foreground tabular-nums truncate first-letter:uppercase">
+          {etichetta}
+        </h2>
+        <CalendarIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
+      </button>
+      {aperto && (
+        <div role="dialog" aria-label="Vai a una data" className="absolute right-0 lg:right-auto lg:left-0 top-full mt-2 z-40 w-72 max-w-[calc(100vw-2rem)] shadow-xl">
+          <CalendarioMese
+            scelto={data}
+            chiuso={chiuso}
+            onScegli={d => { onScegli(d); setAperto(false) }}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function CalendarPage() {
   const qc = useQueryClient()
   const [viewMode, setViewMode] = useState<ViewMode>('day')
@@ -451,6 +511,14 @@ export default function CalendarPage() {
     onSuccess: () => { invalidate(); setSelectedAppointment(null) },
   })
 
+  // Chiusure del salone, solo per segnarle nel salto a una data: lì i giorni
+  // chiusi restano apribili, per vedere cosa c'era.
+  const giornoChiuso = (d: Date) => {
+    const iso = format(d, 'yyyy-MM-dd')
+    return (chiusure?.closed_weekdays ?? [0, 1]).includes(d.getDay()) ||
+      (chiusure?.closed_dates ?? []).some(c => c.dal <= iso && iso <= c.al)
+  }
+
   // Navigation
   const navigate = (dir: 1 | -1) => {
     setCurrentDate(d => viewMode === 'day' ? addDays(d, dir) : addDays(d, dir * 7))
@@ -481,7 +549,12 @@ export default function CalendarPage() {
   const openCreate = () => {
     const collabId = selectedCollaboratorId ?? collaborators[0]?.id
     if (collabId) {
-      const firstSlot = computeFirstAvailableSlot(appointments, collabId, new Date())
+      // Dal giorno in vista, se è più avanti di oggi: chi è andato a maggio
+      // per prenotare a maggio non deve ritrovarsi il modulo su oggi.
+      const adesso = new Date()
+      const inVista = startOfDay(days[0])
+      const da = inVista > adesso ? inVista : adesso
+      const firstSlot = computeFirstAvailableSlot(appointments, collabId, da)
       setNewApptSlot({ date: firstSlot, collaboratorId: collabId })
     }
     setShowCreateModal(true)
@@ -490,8 +563,10 @@ export default function CalendarPage() {
   return (
     <div className="flex flex-col h-full gap-3 lg:gap-4">
       {/* Toolbar — stacks into rows on phones so nothing is pushed off-screen. */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Su un desktop stretto la data andava a zero caratteri, schiacciata dai
+          controlli a destra: con flex-wrap i controlli scendono sotto. */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+        <div className="flex items-center gap-3 min-w-0 lg:flex-1 lg:min-w-[22rem]">
           {/* One bordered unit rather than three loose buttons: stepping a day
               and returning to today are the same control. */}
           <div className="flex items-stretch h-10 border border-border shrink-0">
@@ -516,13 +591,15 @@ export default function CalendarPage() {
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-          {/* first-letter, not `capitalize`: Italian month names stay lowercase. */}
-          <h2 className="font-heading text-[19px] leading-tight tracking-[0.03em] text-foreground tabular-nums truncate first-letter:uppercase">
-            {viewMode === 'day'
+          <SaltaAData
+            data={currentDate}
+            onScegli={setCurrentDate}
+            chiuso={giornoChiuso}
+            etichetta={viewMode === 'day'
               ? format(currentDate, 'EEE d MMMM yyyy', { locale: it })
               : `${format(days[0], 'd MMM', { locale: it })} – ${format(days[days.length - 1], 'd MMM yyyy', { locale: it })}`
             }
-          </h2>
+          />
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -1782,7 +1859,6 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   )
   const initDate = initialSlot?.date ?? new Date()
   const [selectedDate, setSelectedDate] = useState<Date>(initDate)
-  const [calMonth, setCalMonth] = useState<Date>(startOfMonth(initDate))
   const [hours, setHours] = useState(String(initDate.getHours()))
   const [minutes, setMinutes] = useState(String(Math.floor(initDate.getMinutes() / 30) * 30))
   // Le ore dell'orologio: 8–19, dodici come su un quadrante, più quelle che
@@ -1968,16 +2044,6 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
     ) ?? null
   })()
 
-  // Build calendar grid for calMonth
-  const calFirstDay = startOfMonth(calMonth)
-  const daysInMonth = getDaysInMonth(calMonth)
-  // Offset: Mon=0 … Sun=6
-  const firstDow = (calFirstDay.getDay() + 6) % 7
-  const calDays: (Date | null)[] = [
-    ...Array(firstDow).fill(null),
-    ...Array.from({ length: daysInMonth }, (_, i) => addDays(calFirstDay, i)),
-  ]
-
   return (
     <div className="fixed inset-0 bg-black/40 flex items-start justify-center z-50 p-4 overflow-y-auto">
       <div className="bg-surface shadow-xl w-full max-w-lg my-auto">
@@ -2147,52 +2213,11 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
           {/* Date picker */}
           <div>
             <label className="label block mb-1">Data</label>
-            <div className="border border-border overflow-hidden">
-              {/* Month nav */}
-              <div className="flex items-center justify-between px-3 py-2 bg-band border-b border-border">
-                <button type="button" onClick={() => setCalMonth(m => subMonths(m, 1))} className="p-1 hover:bg-foreground/[0.05] rounded">
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="text-sm font-medium capitalize">
-                  {format(calMonth, 'MMMM yyyy', { locale: it })}
-                </span>
-                <button type="button" onClick={() => setCalMonth(m => addMonths(m, 1))} className="p-1 hover:bg-foreground/[0.05] rounded">
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-              {/* Day-of-week headers */}
-              <div className="grid grid-cols-7 text-center text-xs text-muted-foreground py-1 border-b border-border">
-                {['Lu','Ma','Me','Gi','Ve','Sa','Do'].map(d => (
-                  <span key={d}>{d}</span>
-                ))}
-              </div>
-              {/* Days grid */}
-              <div className="grid grid-cols-7 gap-y-0.5 p-1">
-                {calDays.map((d, i) => {
-                  if (!d) return <span key={i} />
-                  const closed = isClosedDay(d)
-                  const selected = isSameDay(d, selectedDate)
-                  const today = isSameDay(d, new Date())
-                  return (
-                    <button
-                      key={i}
-                      type="button"
-                      disabled={closed}
-                      onClick={() => setSelectedDate(d)}
-                      className={clsx(
-                        'h-8 w-full rounded text-sm transition-colors',
-                        closed && 'text-danger line-through cursor-not-allowed opacity-60',
-                        !closed && selected && 'bg-primary text-white font-semibold',
-                        !closed && !selected && today && 'border border-primary text-primary',
-                        !closed && !selected && !today && 'hover:bg-foreground/[0.05]',
-                      )}
-                    >
-                      {d.getDate()}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
+            <CalendarioMese
+              scelto={selectedDate}
+              onScegli={setSelectedDate}
+              disabilitato={isClosedDay}
+            />
           </div>
 
           {/* Clock time picker */}

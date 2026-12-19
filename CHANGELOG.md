@@ -8,6 +8,12 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.15.0] — 2026-12-19
+
+### Novità
+
+- nel calendario si salta a una data qualsiasi
+
 ## [1.14.0] — 2026-12-14
 
 ### Novità

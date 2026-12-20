@@ -97,5 +97,10 @@ celery_app.conf.update(
             "task": "app.tasks.reminders.pulisci_registro_messaggi",
             "schedule": crontab(hour=3, minute=30),
         },
+        # Ogni notte: le sessioni dell'app chiuse o scadute da un mese.
+        "pulisci-sessioni-app": {
+            "task": "app.tasks.reminders.pulisci_sessioni_app",
+            "schedule": crontab(hour=3, minute=40),
+        },
     },
 )

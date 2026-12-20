@@ -16,7 +16,7 @@ from app.schemas.client import (
 from app.schemas.appointment import AppointmentOutWithNames
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
-from app.services import client_merge, portal_account, ricerca_clienti
+from app.services import client_merge, portal_account, ricerca_clienti, sessioni_app
 from app.services.chat import collega_conversazione, ricollega_numero
 from app.utils.auth import hash_password
 
@@ -229,7 +229,7 @@ async def reset_client_password(
     # chi ce l'ha in mano potrebbe sovrascrivere la password appena impostata.
     account.reset_token = None
     account.reset_token_expires = None
-    await db.flush()
+    await sessioni_app.chiudi_tutte(db, account, "password_cambiata")
 
     # `via` distingue questo reset da quello self-service, che scrive lo stesso
     # nome di evento: chi guarda il registro deve poter dire se la password

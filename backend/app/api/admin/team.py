@@ -17,13 +17,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.dependencies import get_current_user, require_admin
+from app.dependencies import get_current_user, require_admin, sessione_corrente
 from app.models.client import ClientAccount
 from app.models.collaborator import Collaborator
 from app.models.user import User, UserRole
 from app.schemas.user import (
     PasswordChange, PasswordReset, UserCreate, UserUpdate, UserWithCollaborator,
 )
+from app.schemas.app import SessioneOut
+from app.services import sessioni_app
 from app.utils.auth import hash_password, verify_password
 
 router = APIRouter(prefix="/team", tags=["Team"])
@@ -153,6 +155,10 @@ async def update_member(
     for field, value in data.items():
         setattr(user, field, value)
     await db.flush()
+    if not user.is_active:
+        # Le richieste le rifiuta già il controllo su `is_active`. Chiuderle
+        # serve a non farle riaprire da sole il giorno che torna attivo.
+        await sessioni_app.chiudi_tutte(db, user, "account_disattivato")
     return await _decorate(db, user)
 
 
@@ -166,7 +172,7 @@ async def reset_password(
     """Admin sets someone else's password, e.g. after they forget it."""
     user = await _load(db, user_id)
     user.password_hash = await hash_password(payload.new_password)
-    await db.flush()
+    await sessioni_app.chiudi_tutte(db, user, "password_cambiata")
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
@@ -188,4 +194,32 @@ async def change_own_password(
             status_code=400, detail="La nuova password deve essere diversa da quella attuale"
         )
     current_user.password_hash = await hash_password(payload.new_password)
-    await db.flush()
+    # Fuori gli altri telefoni, non quello da cui la si sta cambiando.
+    questa = sessione_corrente.get()
+    await sessioni_app.chiudi_tutte(
+        db, current_user, "password_cambiata", tranne=questa.id if questa else None
+    )
+
+
+@router.get("/{user_id}/app-sessions", response_model=List[SessioneOut])
+async def list_app_sessions(
+    user_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_admin)],
+):
+    """I telefoni su cui questa persona è entrata con l'app."""
+    return await sessioni_app.elenco(db, await _load(db, user_id))
+
+
+@router.delete("/{user_id}/app-sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def close_app_session(
+    user_id: int,
+    session_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_admin)],
+):
+    """Scollega un telefono, per esempio perso. Vale dalla richiesta dopo."""
+    if not await sessioni_app.chiudi_una(
+        db, await _load(db, user_id), session_id, "chiusa_da_admin"
+    ):
+        raise HTTPException(status_code=404, detail="Sessione non trovata")

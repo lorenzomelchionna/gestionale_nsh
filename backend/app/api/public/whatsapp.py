@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import evento
 from app.database import get_db
+from app.services import push
 from app.services.chat import record_inbound
 from app.services.registro import aggiorna_stato
 from app.utils.twilio_webhook import is_valid_twilio_request
@@ -52,6 +53,17 @@ EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
 # proposito: il costo di essere troppo stretti è un messaggio di una cliente
 # che si perde, quello di essere troppo larghi è qualche kB di CPU.
 MAX_WEBHOOK_BYTES = 64 * 1024
+
+
+def _trigger_message_push(conversation_id: int):
+    """Avvisa i telefoni dello staff. Se la coda non risponde il messaggio è
+    già salvato, e Twilio deve comunque avere il suo 200: un errore qui lo
+    farebbe ritentare per niente."""
+    try:
+        from app.tasks.reminders import push_staff
+        push_staff.delay("messaggio", conversation_id)
+    except Exception:
+        log.exception("notifica del messaggio non accodata")
 
 
 async def _corpo_limitato(request: Request) -> Optional[bytes]:
@@ -145,7 +157,7 @@ async def whatsapp_webhook(
     # solo il testo, venivano scartati per intero: al salone non restava
     # nemmeno la traccia che qualcuno avesse scritto.
     if from_phone and (body or media):
-        await record_inbound(
+        messaggio = await record_inbound(
             db,
             from_phone=from_phone,
             body=body,
@@ -153,6 +165,13 @@ async def whatsapp_webhook(
             contact_name=profile_name,
             media=media,
         )
+        # `None` è un messaggio già visto (Twilio che ritenta): niente secondo
+        # avviso. Finché nessuno usa l'app la coda non viene nemmeno toccata.
+        if messaggio is not None:
+            id_conversazione = messaggio.conversation_id
+            await db.commit()
+            if await push.staff_iscritto(db):
+                _trigger_message_push(id_conversazione)
 
     return Response(content=EMPTY_TWIML, media_type="application/xml")
 

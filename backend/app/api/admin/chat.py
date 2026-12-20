@@ -18,8 +18,8 @@ from app.dependencies import get_current_user, require_admin
 from app.models.chat import ChatMessage, Conversation, MessageDirection
 from app.models.user import User
 from app.schemas.chat import (
-    ChatMessageOut, CollegaScheda, ConversationDetail, ConversationOut, ReplyRequest,
-    SchedaStessoNumero,
+    ChatMessageOut, CollegaScheda, ConversationDetail, ConversationOut, NonLettiOut,
+    ReplyRequest, SchedaStessoNumero, StatoCanaleOut,
 )
 from app.config import settings
 from app.services.chat import (
@@ -90,7 +90,7 @@ async def list_conversations(
     return [_decorate(c) for c in result.scalars().all()]
 
 
-@router.get("/unread-count")
+@router.get("/unread-count", response_model=NonLettiOut)
 async def unread_count(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -139,7 +139,7 @@ def _ultimo_in_arrivo(msg: Optional[ChatMessage]) -> Optional[dict]:
     }
 
 
-@router.get("/status")
+@router.get("/status", response_model=StatoCanaleOut)
 async def channel_status(
     current_user: Annotated[User, Depends(get_current_user)],
 ):

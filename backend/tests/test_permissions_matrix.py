@@ -10,12 +10,15 @@ Guard levels:
   admin  → Depends(require_admin)       staff with role=admin only
   staff  → Depends(get_current_user)    admin or collaborator
   client → Depends(get_current_client)  portal account
+  app    → Depends(get_persona_app)     staff or client, with an open app session
   public → no authentication
 """
 import pytest
 from fastapi.routing import APIRoute
 
-from app.dependencies import get_current_client, get_current_user, require_admin
+from app.dependencies import (
+    get_current_client, get_current_user, get_persona_app, require_admin,
+)
 from app.main import app
 from tests.conftest import auth
 
@@ -23,6 +26,7 @@ GUARD_BY_DEPENDENCY = {
     require_admin: "admin",
     get_current_user: "staff",
     get_current_client: "client",
+    get_persona_app: "app",
 }
 
 EXPECTED_GUARDS = {
@@ -192,6 +196,21 @@ EXPECTED_GUARDS = {
     ("POST", "/api/public/waitlist"): "client",
     ("DELETE", "/api/public/waitlist/{entry_id}"): "client",
     ("GET", "/health"): "public",
+    # L'app. Le tre pubbliche lo sono per forza: lo stato si chiede prima
+    # dell'accesso, l'accesso è dove la sessione comincia, e il rinnovo porta
+    # il suo token nel corpo. Le altre parlano della propria sessione.
+    ("GET", "/api/app/status"): "public",
+    ("POST", "/api/app/auth/login"): "public",
+    ("POST", "/api/app/auth/refresh"): "public",
+    ("POST", "/api/app/auth/logout"): "app",
+    ("GET", "/api/app/me"): "app",
+    ("GET", "/api/app/sessions"): "app",
+    ("DELETE", "/api/app/sessions/{session_id}"): "app",
+    ("PUT", "/api/app/push"): "app",
+    ("DELETE", "/api/app/push"): "app",
+    # I telefoni di un'altra persona: solo admin.
+    ("GET", "/api/admin/team/{user_id}/app-sessions"): "admin",
+    ("DELETE", "/api/admin/team/{user_id}/app-sessions/{session_id}"): "admin",
 }
 
 

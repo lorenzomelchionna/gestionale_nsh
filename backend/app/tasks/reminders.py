@@ -190,9 +190,67 @@ async def _async_send_booking_confirmation(appointment_id: int):
         await task_engine.dispose()
 
 
+# ── Notifiche ai telefoni dello staff (app) ──────────────────────
+
+# Expo consiglia di guardare le ricevute un quarto d'ora dopo l'invio.
+ATTESA_RICEVUTE = 15 * 60
+
+
+@celery_app.task(name="app.tasks.reminders.push_staff")
+def push_staff(tipo: str, id_oggetto: int):
+    """Un avviso a tutti i telefoni dello staff (vedi `services/push.py`)."""
+    _avvisa_telefoni(tipo, id_oggetto)
+
+
+def _avvisa_telefoni(tipo: str, id_oggetto: int) -> None:
+    """Non solleva mai: sta davanti alle email, che devono partire comunque."""
+    try:
+        ricevute = _run_async(_async_push_staff(tipo, id_oggetto))
+        if ricevute:
+            controlla_ricevute_push.apply_async(
+                args=[ricevute, datetime.now(timezone.utc).isoformat()],
+                countdown=ATTESA_RICEVUTE,
+            )
+    except Exception:
+        log.exception("notifica ai telefoni non inviata", extra={"tipo": tipo})
+
+
+async def _async_push_staff(tipo: str, id_oggetto: int) -> dict[str, int]:
+    from app.database import create_task_session_factory
+    from app.services import push
+
+    if not (push.expo_acceso() or push.web_acceso()):
+        return {}
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            return await push.avvisa_staff(db, tipo, id_oggetto)
+    finally:
+        await task_engine.dispose()
+
+
+@celery_app.task(name="app.tasks.reminders.controlla_ricevute_push")
+def controlla_ricevute_push(ricevute: dict[str, int], inviate_il: str):
+    """Toglie le notifiche ai telefoni che non hanno più l'app."""
+    _run_async(_async_controlla_ricevute(ricevute, datetime.fromisoformat(inviate_il)))
+
+
+async def _async_controlla_ricevute(ricevute: dict[str, int], inviate_il: datetime):
+    from app.database import create_task_session_factory
+    from app.services import push
+
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            await push.controlla_ricevute(db, ricevute, inviate_il)
+    finally:
+        await task_engine.dispose()
+
+
 @celery_app.task(name="app.tasks.reminders.notify_new_booking")
 def notify_new_booking(appointment_id: int):
     """Notify salon staff of a new online booking."""
+    _avvisa_telefoni("prenotazione", appointment_id)
     _run_async(_async_notify_new_booking(appointment_id))
 
 
@@ -232,6 +290,7 @@ async def _async_notify_new_booking(appointment_id: int):
 @celery_app.task(name="app.tasks.reminders.notify_change_request")
 def notify_change_request(appointment_id: int):
     """Avvisa lo staff di una richiesta di modifica dal portale."""
+    _avvisa_telefoni("modifica", appointment_id)
     _run_async(_async_notify_change_request(appointment_id))
 
 
@@ -268,6 +327,7 @@ async def _async_notify_change_request(appointment_id: int):
 @celery_app.task(name="app.tasks.reminders.notify_client_cancellation")
 def notify_client_cancellation(appointment_id: int, tipo: str = "confermato"):
     """Avvisa lo staff che la cliente ha annullato o ritirato dal portale."""
+    _avvisa_telefoni("annullamento", appointment_id)
     _run_async(_async_notify_client_cancellation(appointment_id, tipo))
 
 
@@ -356,5 +416,27 @@ async def _async_pulisci_registro():
             cancellate = await pulisci(db)
             await db.commit()
             log.info("registro messaggi pulito", extra={"righe_cancellate": cancellate})
+    finally:
+        await task_engine.dispose()
+
+
+# ── Ogni notte: sessioni dell'app finite da un mese ────────────────
+
+@celery_app.task(name="app.tasks.reminders.pulisci_sessioni_app")
+def pulisci_sessioni_app():
+    """Cancella le sessioni dell'app chiuse o scadute da più di un mese."""
+    _run_async(_async_pulisci_sessioni())
+
+
+async def _async_pulisci_sessioni():
+    from app.database import create_task_session_factory
+    from app.services.sessioni_app import pulisci
+
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            cancellate = await pulisci(db)
+            await db.commit()
+            log.info("sessioni dell'app pulite", extra={"righe_cancellate": cancellate})
     finally:
         await task_engine.dispose()

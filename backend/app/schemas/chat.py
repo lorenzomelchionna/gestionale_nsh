@@ -74,3 +74,25 @@ class CollegaScheda(BaseModel):
 
 class ReplyRequest(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
+
+
+class UltimoInArrivo(BaseModel):
+    id: int
+    conversation_id: int
+    display_name: str
+    preview: str
+    created_at: Optional[str] = None
+
+
+class NonLettiOut(BaseModel):
+    """`GET /chat/unread-count`."""
+    unread: int
+    ultimo: Optional[UltimoInArrivo] = None
+
+
+class StatoCanaleOut(BaseModel):
+    """`GET /chat/status`."""
+    mode: str
+    is_live: bool
+    from_number: Optional[str] = None
+    reply_window_hours: int

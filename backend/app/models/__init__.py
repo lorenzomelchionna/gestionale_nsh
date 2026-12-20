@@ -16,6 +16,7 @@ from app.models.chat import (
 )
 from app.models.gift_card import GiftCard, GiftCardRedemption, GiftCardStatus
 from app.models.guest_phone_code import GuestPhoneCode
+from app.models.sessione_app import SessioneApp
 
 __all__ = [
     "User",
@@ -45,4 +46,5 @@ __all__ = [
     "GiftCardRedemption",
     "GiftCardStatus",
     "GuestPhoneCode",
+    "SessioneApp",
 ]

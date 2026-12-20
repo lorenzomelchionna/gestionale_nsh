@@ -8,6 +8,13 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.15.1] — 2026-12-20
+
+### Correzioni
+
+- sessioni dell'app più robuste dopo la rilettura
+- il backend è pronto per l'app dello staff (sessioni, notifiche, versione minima)
+
 ## [1.15.0] — 2026-12-19
 
 ### Novità

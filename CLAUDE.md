@@ -82,7 +82,7 @@ new_style_hair/
 ├── backend/
 │   ├── app/
 │   │   ├── api/          # Router admin (/api/admin/*) e pubblici (/api/public/*)
-│   │   ├── models/       # Modelli SQLAlchemy (16 tabelle)
+│   │   ├── models/       # Modelli SQLAlchemy
 │   │   ├── schemas/      # Schemi Pydantic
 │   │   ├── services/     # Business logic (availability)
 │   │   ├── tasks/        # Celery (reminders ogni 15 min)
@@ -134,6 +134,8 @@ sviluppo. Per puntare altrove: `TEST_DATABASE_URL=postgresql+asyncpg://...`.
 | `tests/test_auth_boundaries.py` | Confini fra admin, collaboratore e cliente. Regressioni della escalation cliente→admin: un fallimento qui è un problema di sicurezza, non un test instabile. |
 | `tests/test_permissions_matrix.py` | `EXPECTED_GUARDS` fissa il livello di permesso di **ogni** rotta. Aggiungere o cambiare un endpoint fa fallire i test finché la mappa non viene aggiornata di proposito — così nessuna rotta finisce in produzione senza una decisione sui permessi. |
 | `tests/test_appointments.py` | Macchina a stati degli appuntamenti e disponibilità: annullato/rifiutato devono liberare lo slot. |
+| `tests/test_app.py`, `tests/test_push.py` | Sessioni dell'app (chiusura da lontano, rinnovo, confine col sito) e notifiche ai telefoni. |
+| `tests/test_contratto_app.py` | Che il server non tolga niente alle app già installate. |
 | `tests/test_logging.py` | Che nei log non finiscano password, token e codici, e che la riga del registro accessi dica **chi** ha fatto la richiesta. Senza quel campo il registro è un elenco di URL. |
 
 ## Dipendenze e vulnerabilità
@@ -342,6 +344,28 @@ codice quel campo si chiama `stato`.
 - Pubblico: `/api/public/*` — portale prenotazioni clienti
 - Due flussi auth separati: admin (`/login`) e cliente (`/booking/login`)
 - JWT: access token 30 min, refresh token 7 giorni
+
+### App per telefono
+
+Il codice dell'app sta in un altro repository (privato). Qui c'è quello che
+le serve: `/api/app/*` per accesso, sessioni e notifiche; per il lavoro usa
+le stesse rotte del sito.
+
+- **Sessioni in tabella** (`sessioni_app`, `services/sessioni_app.py`): il
+  token dell'app porta `sid` e viene controllato a ogni richiesta, quindi
+  chiudere una sessione vale subito. I token del sito non hanno `sid` e
+  restano com'erano. 90 giorni da app installata, 30 da browser, e ripartono
+  a ogni uso. Cambiare password chiude gli altri telefoni.
+- **Notifiche** (`services/push.py`): Expo per Android, web push per iPhone.
+  Spente finché mancano le chiavi. Mai nomi di clienti o testi nei messaggi.
+- **Le rotte usate dall'app non si restringono**: i telefoni con la versione
+  vecchia si romperebbero. `contratto/app.json` ne tiene la forma e
+  `tests/test_contratto_app.py` fallisce se cambia. Dopo una modifica:
+  `cd backend && python scripts/contratto_app.py`, e il file va nello stesso
+  commit. Se lo script si rifiuta, la modifica è incompatibile.
+- Versione minima e manutenzione sono variabili del backend
+  (`APP_VERSIONE_MINIMA`, `APP_MANUTENZIONE`). È l'app che le rispetta: il
+  server non rifiuta le richieste.
 
 ## Variabili d'ambiente principali
 

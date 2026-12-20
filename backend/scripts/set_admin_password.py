@@ -21,6 +21,25 @@ from app.utils.auth import hash_password_sync
 MIN_LENGTH = 12
 
 
+async def aggiorna(conn: asyncpg.Connection, email: str, password_hash: str):
+    """Password nuova e app scollegata da ogni telefono: si usa anche dopo un
+    furto, e le sessioni dell'app si rinnovano da sole senza richiederla."""
+    async with conn.transaction():
+        row = await conn.fetchrow(
+            "UPDATE users SET password_hash = $2 WHERE email = $1 RETURNING id, role",
+            email, password_hash,
+        )
+        if not row:
+            return None, 0
+        chiuse = await conn.fetch(
+            "UPDATE sessioni_app SET chiusa_il = now(), motivo_chiusura = 'password_cambiata', "
+            "push_canale = NULL, push_indirizzo = NULL, push_chiavi = NULL, "
+            "push_iscritto_il = NULL WHERE user_id = $1 AND chiusa_il IS NULL RETURNING id",
+            row["id"],
+        )
+    return row, len(chiuse)
+
+
 async def main() -> int:
     url = os.environ.get("DATABASE_URL")
     if not url:
@@ -40,11 +59,7 @@ async def main() -> int:
 
     conn = await asyncpg.connect(url)
     try:
-        row = await conn.fetchrow(
-            "UPDATE users SET password_hash = $2 WHERE email = $1 RETURNING id, role",
-            email,
-            hash_password_sync(password),
-        )
+        row, chiuse = await aggiorna(conn, email, hash_password_sync(password))
     finally:
         await conn.close()
 
@@ -52,6 +67,7 @@ async def main() -> int:
         print(f"Nessun utente con email {email}", file=sys.stderr)
         return 1
     print(f"✓ Password aggiornata per {email} (id={row['id']}, {row['role']})")
+    print(f"  Telefoni scollegati dall'app: {chiuse}")
     return 0
 
 

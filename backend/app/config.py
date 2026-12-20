@@ -1,3 +1,5 @@
+import re
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, field_validator, model_validator
 from functools import lru_cache
@@ -83,6 +85,30 @@ class Settings(BaseSettings):
     # Battito del worker (vedi app/battito.py): l'URL di un heartbeat di
     # Better Stack o di Healthchecks.io. Vuoto = spento.
     HEARTBEAT_URL: Optional[str] = Field(default=None)
+
+    # App (vedi app/api/app.py). La versione più vecchia ancora ammessa, es.
+    # "1.2.0": sotto, l'app mostra «Aggiorna». Vuoto = vanno bene tutte.
+    APP_VERSIONE_MINIMA: str = ""
+    # Il messaggio di manutenzione. Non vuoto = l'app mostra solo quello.
+    APP_MANUTENZIONE: str = ""
+
+    @field_validator("APP_VERSIONE_MINIMA")
+    @classmethod
+    def _versione_leggibile(cls, value: str) -> str:
+        """Meglio un backend che non parte (Railway tiene su quello di prima)
+        che un refuso in silenzio: ignorato lascerebbe passare tutti, preso
+        alla lettera chiuderebbe fuori tutti."""
+        value = value.strip()
+        if value and not re.fullmatch(r"\d{1,5}(\.\d{1,5}){0,2}", value):
+            raise ValueError("APP_VERSIONE_MINIMA deve essere come 1.2.0")
+        return value
+
+    # Notifiche ai telefoni (vedi app/services/push.py). Vuote = spente.
+    # Le spedisce il worker: al backend serve solo la chiave pubblica, che
+    # l'app usa per iscriversi.
+    EXPO_ACCESS_TOKEN: str = ""
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
 
     # Twilio WhatsApp (optional — leave empty to disable)
     TWILIO_ACCOUNT_SID: str = ""

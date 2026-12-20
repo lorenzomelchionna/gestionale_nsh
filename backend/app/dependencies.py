@@ -1,4 +1,5 @@
-from typing import Annotated, Optional
+from contextvars import ContextVar
+from typing import Annotated, Optional, Union
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,6 +8,8 @@ from app.audit import accesso_negato, imposta_attore, token_rifiutato
 from app.database import get_db
 from app.models.user import User, UserRole
 from app.models.client import ClientAccount
+from app.models.sessione_app import SessioneApp
+from app.services import sessioni_app
 from app.utils.auth import decode_token
 
 bearer_scheme = HTTPBearer()
@@ -21,6 +24,28 @@ bearer_facoltativo = HTTPBearer(auto_error=False)
 # to match a staff user id authenticates as that user — so every dependency
 # below must assert the audience, not just the signature.
 CLIENT_TOKEN_TYPE = "client"
+
+# La sessione dell'app con cui è arrivata questa richiesta, o `None` dal sito.
+# Serve a chi chiude «tutte le altre» e deve sapere qual è questa.
+sessione_corrente: ContextVar[Optional[SessioneApp]] = ContextVar("sessione_corrente", default=None)
+
+
+async def _controlla_sessione_app(
+    db: AsyncSession, payload: dict, soggetto: Union[User, ClientAccount]
+) -> None:
+    """I token dell'app valgono finché la loro sessione è aperta.
+
+    Solo quelli hanno `sid`: un token del sito passa senza interrogazioni in
+    più e si comporta come sempre. Toglierlo a mano non si può, è firmato.
+    """
+    if payload.get("sid") is None:
+        sessione_corrente.set(None)
+        return
+    sessione = await sessioni_app.verifica(db, payload, soggetto)
+    if sessione is None:
+        token_rifiutato(motivo="sessione_app_chiusa")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessione chiusa")
+    sessione_corrente.set(sessione)
 
 
 # Qui non si scrive mai il token, nemmeno un pezzo. Il motivo del rifiuto sì:
@@ -62,6 +87,7 @@ async def get_current_user(
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utente non trovato")
 
+    await _controlla_sessione_app(db, payload, user)
     imposta_attore(user.role.value if hasattr(user.role, "value") else str(user.role), user.id)
     return user
 
@@ -102,8 +128,31 @@ async def get_current_client(
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account non trovato")
 
+    await _controlla_sessione_app(db, payload, account)
     imposta_attore("client", account.id)
     return account
+
+
+async def get_persona_app(
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Union[User, ClientAccount]:
+    """Chi è entrato dall'app: staff o cliente, ma con una sessione dell'app.
+
+    Guarda solo a quale dei due controlli mandare il token; a decidere se è
+    buono sono loro, così il confine fra staff e clienti resta scritto in un
+    posto solo. Un token del sito qui non entra: queste rotte parlano della
+    sessione, e il sito non ne ha una.
+    """
+    payload = decode_token(credentials.credentials) or {}
+    if payload.get("type") == CLIENT_TOKEN_TYPE:
+        persona: Union[User, ClientAccount] = await get_current_client(credentials, db)
+    else:
+        persona = await get_current_user(credentials, db)
+    if sessione_corrente.get() is None:
+        token_rifiutato(motivo="token_del_sito_su_rotta_app")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token non valido")
+    return persona
 
 
 async def get_client_facoltativo(

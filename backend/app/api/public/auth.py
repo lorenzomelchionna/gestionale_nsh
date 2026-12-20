@@ -26,7 +26,7 @@ from app.schemas.common import TokenResponse, MessageResponse, RinnovoSessione
 from app.services.email_verification import (
     CODE_TTL_MINUTES, VerificationError, check_code, issue_code,
 )
-from app.services import client_merge, phone_verification
+from app.services import client_merge, phone_verification, sessioni_app
 from app.services.chat import collega_conversazione
 from app.utils.auth import (
     hash_password, verify_password, create_access_token, create_refresh_token, decode_token,
@@ -728,6 +728,8 @@ async def reset_password(
     account.password_hash = await hash_password(payload.new_password)
     account.reset_token = None
     account.reset_token_expires = None
+    await sessioni_app.chiudi_tutte(db, account, "password_cambiata")
+    await db.commit()  # prima di rispondere: i telefoni devono essere già fuori
     # Un cambio password riuscito è il singolo evento che più spesso segna il
     # passaggio di un account da una persona a un'altra. Se una cliente dice
     # «non entro più», questa riga dice quando la password è stata cambiata e

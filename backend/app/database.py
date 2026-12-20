@@ -4,8 +4,13 @@ from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import NullPool
 from app.config import settings
 
+# Un errore SQL riporta i valori della query, cioè dati di clienti, e da lì
+# finirebbero nei log e in Sentry. In sviluppo invece servono.
+NASCONDI_VALORI = settings.APP_ENV != "development"
+
 engine = create_async_engine(
     settings.DATABASE_URL,
+    hide_parameters=NASCONDI_VALORI,
     echo=settings.APP_ENV == "development",
     pool_pre_ping=True,
 )
@@ -29,6 +34,7 @@ def create_task_session_factory():
     """
     task_engine = create_async_engine(
         settings.DATABASE_URL,
+        hide_parameters=NASCONDI_VALORI,
         poolclass=NullPool,
     )
     factory = async_sessionmaker(

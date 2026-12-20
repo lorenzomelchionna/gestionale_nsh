@@ -41,6 +41,9 @@ from app.api.admin.chat import router as chat_router
 from app.api.admin.team import router as team_router
 from app.api.admin.registro import router as registro_router
 
+# App (un'interfaccia per chi entra: staff o cliente)
+from app.api.app import router as app_router
+
 # Public routers
 from app.api.auth import router as unified_auth_router
 from app.api.public.auth import router as public_auth_router
@@ -166,6 +169,9 @@ app.include_router(registro_router, prefix=ADMIN_PREFIX)
 # Shared sign-in, used by the single login screen. Not under /api/admin or
 # /api/public because it serves both and may return either kind of token.
 app.include_router(unified_auth_router, prefix="/api")
+
+# L'app: accesso, sessioni e notifiche. Per il resto usa le rotte qui sopra.
+app.include_router(app_router, prefix="/api")
 
 app.include_router(public_auth_router, prefix=PUBLIC_PREFIX)
 app.include_router(booking_router, prefix=PUBLIC_PREFIX)

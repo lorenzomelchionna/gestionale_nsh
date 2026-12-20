@@ -6,10 +6,13 @@ import { Plus, ChevronRight, Users, Phone, Mail } from 'lucide-react'
 import { getClients, createClient } from '@/services/api'
 import type { Client } from '@/types'
 import ClientFormSheet from '@/components/admin/ClientFormSheet'
+import { useAuthStore } from '@/store/authStore'
 import { PageHeader, SearchInput, EmptyState, SkeletonList, Pagination } from '@/components/ui'
 
 export default function ClientsPage() {
   const qc = useQueryClient()
+  // Le schede nuove le crea solo l'admin: agli altri il server risponde 403.
+  const isAdmin = useAuthStore(s => s.user?.role === 'admin')
   // Seeded from the URL so the search field in the top bar can hand a term
   // over to this page, which is the one index that looks in name, phone and
   // email at once.
@@ -44,11 +47,11 @@ export default function ClientsPage() {
       <PageHeader
         title="Clienti"
         subtitle={data ? `${data.total} in archivio` : undefined}
-        action={
+        action={isAdmin ? (
           <button onClick={() => setShowCreate(true)} className="btn-primary">
             <Plus className="w-4 h-4" /> Nuovo cliente
           </button>
-        }
+        ) : undefined}
       />
 
       <SearchInput
@@ -67,10 +70,10 @@ export default function ClientsPage() {
             description={
               search
                 ? 'Prova con un altro nome, numero o email.'
-                : 'Aggiungi il primo cliente per iniziare.'
+                : isAdmin ? 'Aggiungi il primo cliente per iniziare.' : 'Le schede le crea un amministratore.'
             }
             action={
-              !search && (
+              !search && isAdmin && (
                 <button onClick={() => setShowCreate(true)} className="btn-primary">
                   <Plus className="w-4 h-4" /> Nuovo cliente
                 </button>

@@ -2089,7 +2089,10 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
                 </div>
                 <ul className="max-h-48 overflow-y-auto">
                   {filteredClients.length === 0 && (
-                    <li className="px-3 py-2 text-sm text-muted-foreground">Nessun cliente trovato</li>
+                    <li className="px-3 py-2 text-sm text-muted-foreground">
+                      Nessun cliente trovato
+                      {!isAdmin && '. Una scheda nuova la può creare solo un amministratore.'}
+                    </li>
                   )}
                   {filteredClients.map(c => (
                     <li
@@ -2109,14 +2112,17 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
                     </li>
                   ))}
                 </ul>
-                <button
-                  type="button"
-                  onClick={openNewClient}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-primary-dark border-t border-border hover:bg-foreground/[0.05]"
-                >
-                  <UserPlus className="w-4 h-4" />
-                  Nuova cliente
-                </button>
+                {/* Le schede nuove le crea solo l'admin, anche per il server. */}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={openNewClient}
+                    className="w-full flex items-center gap-2 px-3 py-2.5 text-sm text-primary-dark border-t border-border hover:bg-foreground/[0.05]"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    Nuova cliente
+                  </button>
+                )}
               </div>
             )}
           </div>

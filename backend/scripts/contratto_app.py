@@ -52,11 +52,27 @@ ROTTE: tuple[tuple[str, str], ...] = (
     ("post", "/api/admin/appointments/{appointment_id}/reschedule"),
     ("put", "/api/admin/appointments/{appointment_id}"),
     ("get", "/api/admin/availability"),
+    # Creare e annullare un appuntamento, con la cliente da cercare o da segnare
+    ("post", "/api/admin/appointments"),
+    ("post", "/api/admin/appointments/{appointment_id}/cancel"),
+    ("get", "/api/admin/clients"),
+    ("post", "/api/admin/clients"),
+    # Scheda cliente
+    ("get", "/api/admin/clients/{client_id}"),
+    ("put", "/api/admin/clients/{client_id}"),
+    ("get", "/api/admin/clients/{client_id}/appointments"),
+    # Chiudere la visita
+    ("post", "/api/admin/appointments/{appointment_id}/complete"),
+    ("post", "/api/admin/appointments/{appointment_id}/checkout"),
+    ("get", "/api/admin/products"),
+    # Riepilogo del giorno
+    ("get", "/api/admin/dashboard/stats"),
     # Chat
     ("get", "/api/admin/chat/conversations"),
     ("get", "/api/admin/chat/conversations/{conversation_id}"),
     ("post", "/api/admin/chat/conversations/{conversation_id}/reply"),
     ("patch", "/api/admin/chat/conversations/{conversation_id}/archive"),
+    ("put", "/api/admin/chat/conversations/{conversation_id}/client"),
     ("get", "/api/admin/chat/unread-count"),
     ("get", "/api/admin/chat/status"),
     ("get", "/api/admin/chat/messages/{message_id}/media/{index}"),

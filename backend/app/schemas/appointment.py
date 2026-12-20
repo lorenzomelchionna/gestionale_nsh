@@ -111,6 +111,8 @@ class AppointmentOutWithNames(AppointmentOut):
     # Se rifiuto, annullamento e spostamento le arrivano per email, o se va
     # chiamata. Solo sì o no: l'indirizzo qui non serve a nessuno.
     client_has_email: bool = False
+    # Lo stesso per WhatsApp: ha il numero, e il salone può mandarglieli lì.
+    client_gets_whatsapp: bool = False
     collaborator_name: str = ""
     service_names: List[str] = []
     # Allineati a `service_names`, `None` per un servizio senza colore: il
@@ -131,13 +133,14 @@ class AppointmentOutWithNames(AppointmentOut):
     replaces_service_names: List[str] = []
 
     @classmethod
-    def from_appointment(cls, a) -> "AppointmentOutWithNames":
+    def from_appointment(cls, a, whatsapp: bool = False) -> "AppointmentOutWithNames":
         """Project an ORM appointment, with `appointment_detail_loads()` applied
-        to the query that fetched it."""
+        to the query that fetched it. `whatsapp` is `avvisi_su_whatsapp(db)`."""
         out = cls.model_validate(a)
         out.client_name = f"{a.client.first_name} {a.client.last_name}" if a.client else ""
         out.client_phone = a.client.phone if a.client else None
         out.client_has_email = bool(a.client and a.client.email)
+        out.client_gets_whatsapp = bool(whatsapp and a.client and a.client.phone)
         out.collaborator_name = (
             f"{a.collaborator.first_name} {a.collaborator.last_name}" if a.collaborator else ""
         )

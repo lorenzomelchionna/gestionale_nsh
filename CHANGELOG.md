@@ -8,6 +8,15 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.16.1] — 2026-12-20
+
+### Correzioni
+
+- i collaboratori non vedono più il pulsante per creare una cliente
+- le rotte di scheda, incasso e riepilogo entrano nel contratto dell'app
+- la ricerca delle clienti trova un telefono scritto con gli spazi
+- rifiuto, annullamento e spostamento pronti anche per WhatsApp
+
 ## [1.16.0] — 2026-12-20
 
 ### Novità

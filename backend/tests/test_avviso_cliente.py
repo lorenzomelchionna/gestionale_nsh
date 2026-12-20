@@ -1,4 +1,4 @@
-"""Il salone rifiuta, annulla o sposta: alla cliente arriva un'email.
+"""Il salone rifiuta, annulla o sposta: alla cliente arrivano email e WhatsApp.
 
 Fino al 2026-12-20 non partiva niente: `send_booking_status_email` esisteva e
 non la chiamava nessuno. Qui si prova il giro intero — rotta, compito, testo —
@@ -288,3 +288,146 @@ async def test_si_accoda_dopo_aver_salvato(client, collab_tokens, crea, monkeypa
     await _sposta(client, collab_tokens, a, _fra(7, 16))
     await _post(client, collab_tokens, a, "cancel")
     assert visti[0].spostato_da is not None and visti[1].status == "cancelled"
+
+
+# ── WhatsApp ─────────────────────────────────────────────────────
+
+MODELLI = ("RIFIUTO", "MODIFICA_RIFIUTATA", "ANNULLAMENTO", "SPOSTAMENTO")
+
+
+@pytest_asyncio.fixture
+async def wa(monkeypatch, posta, db, booking_config):
+    """WhatsApp acceso e configurato, coi quattro template approvati."""
+    booking_config.whatsapp_enabled = True
+    await db.commit()
+    from app.config import settings
+    from app.utils import whatsapp
+    inviati = []
+
+    async def finto(numero, contenuto, **_):
+        inviati.append((numero, contenuto))
+
+    monkeypatch.setattr(whatsapp, "_invia", finto)
+    for nome in ("ACCOUNT_SID", "AUTH_TOKEN", "WHATSAPP_FROM"):
+        monkeypatch.setattr(settings, f"TWILIO_{nome}", "prova")
+    for nome in MODELLI:
+        monkeypatch.setattr(settings, f"TWILIO_TEMPLATE_{nome}", f"HX-{nome}")
+    return inviati
+
+
+def _letto(contenuto):
+    """Il template e le parole che la cliente legge."""
+    import json
+    from app.utils import whatsapp
+    nome = contenuto["ContentSid"].removeprefix("HX-")
+    testo = whatsapp._compila(getattr(whatsapp, f"TESTO_APPROVATO_{nome}"), json.loads(contenuto["ContentVariables"]))
+    assert "{{" not in testo
+    return nome, testo
+
+
+async def test_wa_rifiuto_senza_il_motivo(client, collab_tokens, crea, coda, posta, wa):
+    a = await crea(S.pending)
+    r = await _post(client, collab_tokens, a, "reject", "Siamo in ferie")
+    await _smaltisci(coda)
+    [(numero, contenuto)] = wa
+    nome, testo = _letto(contenuto)
+    assert numero == "+393331112223" and nome == "RIFIUTO" and len(posta) == 1
+    assert testo.startswith("Ciao Giulia,") and _ora(a.start_time) in testo
+    assert "ferie" not in str(contenuto)
+    assert r["client_gets_whatsapp"] is True
+
+
+async def test_wa_modifica_rifiutata(client, collab_tokens, crea, coda, wa):
+    vecchio = await crea(S.confirmed, _fra(6, 9))
+    nuova = await crea(S.pending, _fra(8, 15), replaces_appointment_id=vecchio.id)
+    await _post(client, collab_tokens, nuova, "reject")
+    await _smaltisci(coda)
+    nome, testo = _letto(wa[0][1])
+    assert nome == "MODIFICA_RIFIUTATA"
+    assert f"al {_ora(nuova.start_time)}" in testo and f"quello del {_ora(vecchio.start_time)}" in testo
+
+
+async def test_wa_spostato(client, collab_tokens, crea, coda, wa, collaborator):
+    a = await crea(inizio=_fra(6, 9))
+    await _sposta(client, collab_tokens, a, _fra(7, 16))
+    await _smaltisci(coda)
+    nome, testo = _letto(wa[0][1])
+    assert nome == "SPOSTAMENTO" and len(wa) == 1
+    assert f"al {_ora(_fra(7, 16))} con {collaborator.first_name} {collaborator.last_name}" in testo
+
+
+async def test_wa_annullato_dice_l_orario_che_conosce(client, collab_tokens, crea, coda, wa):
+    a = await crea(inizio=_fra(6, 9))
+    prima = a.start_time
+    await _sposta(client, collab_tokens, a, _fra(7, 16))
+    await _post(client, collab_tokens, a, "cancel")
+    await _smaltisci(list(reversed(coda)))
+    [(_, contenuto)] = wa
+    nome, testo = _letto(contenuto)
+    assert nome == "ANNULLAMENTO" and _ora(prima) in testo
+
+
+async def test_wa_anche_a_chi_non_ha_l_email(client, db, collab_tokens, crea, coda, posta, wa):
+    c = Client(first_name="Anna", last_name="Senza", phone="+393334445556")
+    db.add(c)
+    await db.commit()
+    r = await _post(client, collab_tokens, await crea(client_id=c.id), "cancel")
+    await _smaltisci(coda)
+    assert posta == [] and wa[0][0] == "+393334445556"
+    assert (r["client_has_email"], r["client_gets_whatsapp"]) == (False, True)
+
+
+async def test_wa_e_email_non_si_fermano_a_vicenda(client, collab_tokens, crea, coda, posta, wa, monkeypatch):
+    from app.utils import whatsapp
+
+    async def rotta(*_a, **_k):
+        raise RuntimeError("giù")
+    with monkeypatch.context() as m:
+        m.setattr(email_util, "send_email", rotta)
+        await _post(client, collab_tokens, await crea(), "cancel")
+        await _smaltisci(coda)
+        assert len(wa) == 1
+    monkeypatch.setattr(whatsapp, "_invia", rotta)
+    await _post(client, collab_tokens, await crea(), "cancel")
+    await _smaltisci(coda)
+    assert len(posta) == 1
+
+
+@pytest.mark.parametrize("manca", MODELLI)
+async def test_wa_senza_un_template_non_parte_niente(client, collab_tokens, crea, coda, posta, wa, monkeypatch, manca):
+    """Nemmeno come testo libero: Twilio lo accetterebbe senza consegnarlo."""
+    from app.config import settings
+    monkeypatch.setattr(settings, f"TWILIO_TEMPLATE_{manca}", "")
+    r = await _post(client, collab_tokens, await crea(), "cancel")
+    await _smaltisci(coda)
+    assert wa == [] and len(posta) == 1 and r["client_gets_whatsapp"] is False
+
+
+async def test_wa_spento_dalle_impostazioni(client, db, collab_tokens, crea, coda, posta, wa, booking_config):
+    booking_config.whatsapp_enabled = False
+    await db.commit()
+    r = await _post(client, collab_tokens, await crea(), "cancel")
+    await _smaltisci(coda)
+    assert wa == [] and len(posta) == 1 and r["client_gets_whatsapp"] is False
+
+
+async def test_wa_se_ha_scritto_da_poco_testo_libero(client, db, collab_tokens, crea, coda, wa):
+    from app.models.chat import Conversation
+    db.add(Conversation(phone="+393331112223", last_inbound_at=datetime.now(timezone.utc)))
+    await db.commit()
+    a = await crea()
+    await _post(client, collab_tokens, a, "cancel")
+    await _smaltisci(coda)
+    [(_, contenuto)] = wa
+    assert contenuto["Body"].startswith("Ciao Giulia,") and _ora(a.start_time) in contenuto["Body"]
+
+
+async def test_wa_lo_dicono_tutte_le_letture(client, collab_tokens, crea, wa, giulia):
+    a = await crea(S.pending)
+    h = auth(collab_tokens)
+    base = "/api/admin/appointments"
+    elenco = (await client.get(base, headers=h)).json()["items"]
+    attesa = (await client.get(f"{base}/pending", headers=h)).json()
+    uno = (await client.get(f"{base}/{a.id}", headers=h)).json()
+    scheda = (await client.get(f"/api/admin/clients/{giulia.id}/appointments", headers=h)).json()
+    assert all(x["client_gets_whatsapp"] is True for x in (elenco[0], attesa[0], uno, scheda[0]))

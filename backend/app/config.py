@@ -131,11 +131,18 @@ class Settings(BaseSettings):
     # Vuote finché Meta non approva: in quel caso si continua a mandare testo
     # libero, che è ciò che serve per provare in Sandbox. Non è un ripiego per
     # la produzione — lì senza template il messaggio non parte e basta.
-    # Sono due e non quattro: auguri e reset password vanno solo per email.
+    # Auguri e reset password non ne hanno uno: vanno solo per email.
     # Il perché sta in `notifications.py`, accanto alle due funzioni.
     TWILIO_TEMPLATE_CONFERMA: str = ""
     TWILIO_TEMPLATE_PROMEMORIA: str = ""
     TWILIO_TEMPLATE_VERIFICA: str = ""
+    # Il salone rifiuta, annulla o sposta (2026-12-20). Finché non ci sono
+    # tutti e quattro non ne parte nessuno, nemmeno come testo libero: vedi
+    # `whatsapp.avvisi_cliente_accesi`.
+    TWILIO_TEMPLATE_RIFIUTO: str = ""
+    TWILIO_TEMPLATE_MODIFICA_RIFIUTATA: str = ""
+    TWILIO_TEMPLATE_ANNULLAMENTO: str = ""
+    TWILIO_TEMPLATE_SPOSTAMENTO: str = ""
 
     @model_validator(mode="after")
     def _refuse_published_secrets_outside_development(self) -> "Settings":

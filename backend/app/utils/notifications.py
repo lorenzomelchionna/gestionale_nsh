@@ -54,6 +54,14 @@ def _wa_enabled(cfg: Optional[BookingConfig]) -> bool:
     return bool(cfg and cfg.whatsapp_enabled)
 
 
+async def avvisi_su_whatsapp(db: AsyncSession) -> bool:
+    """Se rifiuto, annullamento e spostamento arrivano anche su WhatsApp.
+
+    La stessa risposta per chi spedisce e per le schermate che lo promettono.
+    """
+    return wa_util.avvisi_cliente_accesi() and _wa_enabled(await _get_config(db))
+
+
 # ── Per-event orchestrators ──────────────────────────────────────────
 
 async def notify_booking_confirmation(db: AsyncSession, appointment) -> bool:
@@ -110,32 +118,44 @@ async def _conferma(db, cfg, client, appointment) -> bool:
 async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=None, resta=None) -> bool:
     """Il salone ha rifiutato, annullato o spostato: lo sa anche la cliente.
 
-    **Solo per email** (decisione di Lorenzo, 2026-12-20): su WhatsApp sarebbe
-    un template a pagamento per ogni messaggio. Chi non ha lasciato l'email va
-    chiamata, e le schermate lo dicono a chi sta rifiutando.
+    Email e WhatsApp, come conferma e promemoria (Lorenzo, 2026-12-20). Su
+    WhatsApp solo quando Meta ha approvato i template, vedi
+    `whatsapp.avvisi_cliente_accesi`. Chi non ha nessuno dei due va chiamata,
+    e le schermate lo dicono a chi sta rifiutando.
 
     Come per la conferma, niente per un appuntamento già passato: si annulla
     anche per rimettere in ordine l'agenda di ieri. `prima` è l'orario che la
     cliente conosce.
     """
     client = appointment.client
-    if not client or not client.email:
+    if not client:
         return False
     conta = appointment.start_time if tipo == "spostamento" else (prima or appointment.start_time)
     if conta < adesso():
         return False
-    try:
-        with invio(tipo, client_id=client.id, appointment_id=appointment.id):
-            if tipo == "rifiuto":
-                await email_util.send_rejected_email(appointment, resta)
-            elif tipo == "annullamento":
-                await email_util.send_cancelled_email(appointment, prima or appointment.start_time)
-            else:
-                await email_util.send_moved_email(appointment, prima)
-    except Exception:
-        _fallita(tipo, "email", id_appuntamento=appointment.id)
-        return False
-    return True
+    consegnata = False
+    with invio(tipo, client_id=client.id, appointment_id=appointment.id):
+        if client.email:
+            try:
+                if tipo == "rifiuto":
+                    await email_util.send_rejected_email(appointment, resta)
+                elif tipo == "annullamento":
+                    await email_util.send_cancelled_email(appointment, prima or appointment.start_time)
+                else:
+                    await email_util.send_moved_email(appointment, prima)
+                consegnata = True
+            except Exception:
+                _fallita(tipo, "email", id_appuntamento=appointment.id)
+        if client.phone and await avvisi_su_whatsapp(db):
+            try:
+                await wa_util.send_client_change(
+                    appointment, tipo, prima=prima, resta=resta,
+                    finestra_aperta=await finestra_aperta(db, client.phone),
+                )
+                consegnata = True
+            except Exception:
+                _fallita(tipo, "whatsapp", id_appuntamento=appointment.id)
+    return consegnata
 
 
 async def notify_appointment_reminder(db: AsyncSession, appointment) -> bool:

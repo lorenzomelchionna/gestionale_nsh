@@ -16,6 +16,7 @@ async def rubrica(db):
         ("Mario", "Verdi", "+393330000013", None),
         ("Maria", "Neri", "+393330000014", None),
         ("Giulia", "Marino", "+393330000015", None),
+        ("Anna", "Spazi", "+39 333 1234567", None),
     ]:
         db.add(Client(first_name=nome, last_name=cognome, phone=telefono, email=email))
     await db.commit()
@@ -42,6 +43,11 @@ def cerca(client, admin_tokens, rubrica):
     ("Esposito Sara", "Sara Esposito"),
     ("0000012", "Sara Esposito"),
     ("sara@esempio", "Sara Esposito"),
+    # Il telefono come lo si scrive, e una scheda salvata con gli spazi dentro
+    ("333 000 0012", "Sara Esposito"),
+    ("+39 333-0000012", "Sara Esposito"),
+    ("3331234567", "Anna Spazi"),
+    ("333 1234", "Anna Spazi"),
     ("  Verdi ", "Mario Verdi"),
 ])
 async def test_trova(cerca, testo, atteso):
@@ -54,15 +60,15 @@ async def test_chi_scrive_giusto_non_vede_i_nomi_simili(cerca):
     assert await cerca("Mario") == (["Mario Verdi"], 1)
 
 
-@pytest.mark.parametrize("testo", ["zzzzqq", "0000019", "sara@esempoi", "xy", "Nicolò 9"])
+@pytest.mark.parametrize("testo", ["zzzzqq", "0000019", "333 999 9", "sara@esempoi", "xy", "Nicolò 9"])
 async def test_non_inventa(cerca, testo):
     assert await cerca(testo) == ([], 0)
 
 
 async def test_senza_testo_tutte_in_ordine(cerca):
     nomi, totale = await cerca("")
-    assert totale == 5
-    assert [n.split()[-1] for n in nomi] == ["Bassi", "Esposito", "Marino", "Neri", "Verdi"]
+    assert totale == 6
+    assert [n.split()[-1] for n in nomi] == ["Bassi", "Esposito", "Marino", "Neri", "Spazi", "Verdi"]
 
 
 async def test_le_pagine_contano_anche_i_simili(cerca):

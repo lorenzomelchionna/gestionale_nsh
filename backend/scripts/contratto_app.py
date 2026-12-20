@@ -50,6 +50,7 @@ ROTTE: tuple[tuple[str, str], ...] = (
     ("post", "/api/admin/appointments/{appointment_id}/confirm"),
     ("post", "/api/admin/appointments/{appointment_id}/reject"),
     ("post", "/api/admin/appointments/{appointment_id}/reschedule"),
+    ("put", "/api/admin/appointments/{appointment_id}"),
     ("get", "/api/admin/availability"),
     # Chat
     ("get", "/api/admin/chat/conversations"),

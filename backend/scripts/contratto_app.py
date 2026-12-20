@@ -60,6 +60,25 @@ ROTTE: tuple[tuple[str, str], ...] = (
     ("get", "/api/admin/chat/unread-count"),
     ("get", "/api/admin/chat/status"),
     ("get", "/api/admin/chat/messages/{message_id}/media/{index}"),
+    # Clienti: le stesse rotte del portale
+    ("get", "/api/public/services"),
+    ("get", "/api/public/collaborators"),
+    ("get", "/api/public/availability"),
+    ("get", "/api/public/availability/calendar"),
+    ("get", "/api/public/appointments"),
+    ("post", "/api/public/appointments"),
+    ("post", "/api/public/appointments/{appointment_id}/change"),
+    ("post", "/api/public/appointments/{appointment_id}/cancel"),
+    ("post", "/api/public/appointments/{appointment_id}/accept-alternative"),
+    ("post", "/api/public/appointments/{appointment_id}/reject-alternative"),
+    # Clienti: creare l'account. La sessione la apre poi `/api/app/auth/login`
+    ("post", "/api/public/auth/register"),
+    ("post", "/api/public/auth/verify-email"),
+    ("post", "/api/public/auth/resend-code"),
+    ("post", "/api/public/auth/verify-phone"),
+    ("post", "/api/public/auth/resend-phone-code"),
+    ("post", "/api/public/auth/change-phone"),
+    ("post", "/api/public/auth/forgot-password"),
 )
 
 # ── Estrarre ──────────────────────────────────────────────────────────

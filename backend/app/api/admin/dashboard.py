@@ -1,6 +1,7 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from datetime import datetime, date, time, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, extract
 from app.database import get_db
@@ -29,7 +30,25 @@ def estremi_periodo(period: str, rif: date) -> tuple[date, date]:
     return rif.replace(month=1, day=1), rif.replace(month=12, day=31)
 
 
-@router.get("/stats")
+class RiepilogoOut(BaseModel):
+    """`GET /dashboard/stats`. Scritto per esteso perché lo legge anche l'app."""
+
+    period: Literal["today", "week", "month", "year"]
+    dal: date
+    al: date
+    in_corso: bool
+    total_revenue: float
+    cash_revenue: float
+    card_revenue: float
+    service_revenue: float
+    product_revenue: float
+    total_expenses: float
+    net_margin: float
+    appointment_count: int
+    pending_appointments: int
+
+
+@router.get("/stats", response_model=RiepilogoOut)
 async def get_stats(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],

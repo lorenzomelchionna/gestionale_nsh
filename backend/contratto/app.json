@@ -125,6 +125,59 @@
     ],
     "type": "object"
    },
+   "AppointmentCheckout": {
+    "properties": {
+     "amount": {
+      "exclusiveMinimum": 0.0,
+      "maximum": 10000.0,
+      "type": "number"
+     },
+     "method": {
+      "enum": [
+       "contanti",
+       "carta"
+      ],
+      "type": "string"
+     },
+     "products": {
+      "items": {
+       "$ref": "#/components/schemas/ProdottoVenduto"
+      },
+      "maxItems": 30,
+      "type": "array"
+     },
+     "visit_notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "method",
+     "amount"
+    ],
+    "type": "object"
+   },
+   "AppointmentComplete": {
+    "properties": {
+     "visit_notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object"
+   },
    "AppointmentCreate": {
     "properties": {
      "client_id": {
@@ -866,6 +919,73 @@
     ],
     "type": "object"
    },
+   "ClientUpdate": {
+    "properties": {
+     "birth_date": {
+      "anyOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "email": {
+      "anyOf": [
+       {
+        "format": "email",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "first_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "last_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object"
+   },
    "CollaboratorOut": {
     "properties": {
      "color": {
@@ -989,6 +1109,17 @@
      "day_of_week",
      "id",
      "collaborator_id"
+    ],
+    "type": "object"
+   },
+   "CollegaScheda": {
+    "properties": {
+     "client_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "client_id"
     ],
     "type": "object"
    },
@@ -1447,6 +1578,36 @@
     ],
     "type": "object"
    },
+   "PaginatedResponse_ProductOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ProductOut"
+      },
+      "type": "array"
+     },
+     "page": {
+      "type": "integer"
+     },
+     "page_size": {
+      "type": "integer"
+     },
+     "pages": {
+      "type": "integer"
+     },
+     "total": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "items",
+     "total",
+     "page",
+     "page_size",
+     "pages"
+    ],
+    "type": "object"
+   },
    "PaginatedResponse_ServiceOut_": {
     "properties": {
      "items": {
@@ -1684,6 +1845,103 @@
     ],
     "type": "object"
    },
+   "ProdottoVenduto": {
+    "properties": {
+     "product_id": {
+      "type": "integer"
+     },
+     "quantity": {
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "type": "integer"
+     },
+     "unit_price": {
+      "maximum": 10000.0,
+      "minimum": 0.0,
+      "type": "number"
+     }
+    },
+    "required": [
+     "product_id",
+     "quantity",
+     "unit_price"
+    ],
+    "type": "object"
+   },
+   "ProductOut": {
+    "properties": {
+     "category": {
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "id": {
+      "type": "integer"
+     },
+     "is_active": {
+      "default": true,
+      "type": "boolean"
+     },
+     "min_quantity": {
+      "default": 2,
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "photo_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "purchase_price": {
+      "type": "number"
+     },
+     "quantity": {
+      "default": 0,
+      "type": "integer"
+     },
+     "sale_price": {
+      "type": "number"
+     },
+     "supplier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "purchase_price",
+     "sale_price",
+     "category",
+     "id",
+     "created_at"
+    ],
+    "type": "object"
+   },
    "ReplyRequest": {
     "properties": {
      "body": {
@@ -1709,6 +1967,73 @@
     },
     "required": [
      "message"
+    ],
+    "type": "object"
+   },
+   "RiepilogoOut": {
+    "properties": {
+     "al": {
+      "format": "date",
+      "type": "string"
+     },
+     "appointment_count": {
+      "type": "integer"
+     },
+     "card_revenue": {
+      "type": "number"
+     },
+     "cash_revenue": {
+      "type": "number"
+     },
+     "dal": {
+      "format": "date",
+      "type": "string"
+     },
+     "in_corso": {
+      "type": "boolean"
+     },
+     "net_margin": {
+      "type": "number"
+     },
+     "pending_appointments": {
+      "type": "integer"
+     },
+     "period": {
+      "enum": [
+       "today",
+       "week",
+       "month",
+       "year"
+      ],
+      "type": "string"
+     },
+     "product_revenue": {
+      "type": "number"
+     },
+     "service_revenue": {
+      "type": "number"
+     },
+     "total_expenses": {
+      "type": "number"
+     },
+     "total_revenue": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "period",
+     "dal",
+     "al",
+     "in_corso",
+     "total_revenue",
+     "cash_revenue",
+     "card_revenue",
+     "service_revenue",
+     "product_revenue",
+     "total_expenses",
+     "net_margin",
+     "appointment_count",
+     "pending_appointments"
     ],
     "type": "object"
    },
@@ -2456,6 +2781,86 @@
     "x-permesso": "staff"
    }
   },
+  "/api/admin/appointments/{appointment_id}/checkout": {
+   "post": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "appointment_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppointmentCheckout"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppointmentOutWithNames"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/appointments/{appointment_id}/complete": {
+   "post": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "appointment_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/AppointmentComplete"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppointmentOutWithNames"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   }
+  },
   "/api/admin/appointments/{appointment_id}/confirm": {
    "post": {
     "parameters": [
@@ -2723,6 +3128,43 @@
     "x-permesso": "staff"
    }
   },
+  "/api/admin/chat/conversations/{conversation_id}/client": {
+   "put": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "conversation_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CollegaScheda"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConversationDetail"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   }
+  },
   "/api/admin/chat/conversations/{conversation_id}/reply": {
    "post": {
     "parameters": [
@@ -2901,6 +3343,98 @@
     "x-permesso": "admin"
    }
   },
+  "/api/admin/clients/{client_id}": {
+   "get": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "client_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClientOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   },
+   "put": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "client_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClientUpdate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClientOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/clients/{client_id}/appointments": {
+   "get": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "client_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AppointmentOutWithNames"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   }
+  },
   "/api/admin/collaborators": {
    "get": {
     "parameters": [
@@ -2950,6 +3484,51 @@
     "x-permesso": "staff"
    }
   },
+  "/api/admin/dashboard/stats": {
+   "get": {
+    "parameters": [
+     {
+      "in": "query",
+      "name": "period",
+      "required": false,
+      "schema": {
+       "default": "today",
+       "pattern": "^(today|week|month|year)$",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "data",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RiepilogoOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
   "/api/admin/extra-days": {
    "get": {
     "parameters": [
@@ -2981,6 +3560,64 @@
           "$ref": "#/components/schemas/ExtraDayOut"
          },
          "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   }
+  },
+  "/api/admin/products": {
+   "get": {
+    "parameters": [
+     {
+      "in": "query",
+      "name": "page",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "page_size",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 100,
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "low_stock",
+      "required": false,
+      "schema": {
+       "default": false,
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "active_only",
+      "required": false,
+      "schema": {
+       "default": true,
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaginatedResponse_ProductOut_"
         }
        }
       },

@@ -17,6 +17,8 @@ intera della tabella costa pochi millisecondi.
 """
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,9 +40,25 @@ _NOME = Client.first_name + " " + Client.last_name
 _NOME_ROVESCIO = Client.last_name + " " + Client.first_name
 
 
+#: Sotto le tre cifre un numero somiglia a tutti.
+MINIMO_CIFRE = 3
+
+
+def _stesse_cifre(testo: str) -> list[ColumnElement[bool]]:
+    """Un telefono si scrive con gli spazi, a database di solito non ne ha (le
+    schede più vecchie sì): si confrontano le sole cifre."""
+    if any(c.isalpha() or c == "@" for c in testo):
+        return []
+    cifre = re.sub(r"\D", "", testo)
+    if len(cifre) < MINIMO_CIFRE:
+        return []
+    return [func.regexp_replace(Client.phone, r"\D", "", "g").like(f"%{cifre}%")]
+
+
 def _contiene(testo: str) -> ColumnElement[bool]:
     modello = func.unaccent(f"%{testo}%")
     return or_(
+        *_stesse_cifre(testo),
         func.unaccent(_NOME).ilike(modello),
         func.unaccent(_NOME_ROVESCIO).ilike(modello),
         Client.phone.ilike(f"%{testo}%"),

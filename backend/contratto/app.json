@@ -152,6 +152,10 @@
       },
       "type": "array"
      },
+     "client_has_email": {
+      "default": false,
+      "type": "boolean"
+     },
      "client_id": {
       "type": "integer"
      },

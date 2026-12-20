@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated, List, Optional
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query
@@ -29,6 +30,8 @@ from app.services.esporta import ESCLUSI, foglio_appuntamenti
 from app.audit import CHIUSURA_FORZATA, ESPORTAZIONE, evento
 from datetime import time as ora_del_giorno
 
+log = logging.getLogger("nsh.notifiche")
+
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
 
 
@@ -39,6 +42,17 @@ def _trigger_booking_confirmation(appointment_id: int):
         send_booking_confirmation_task.delay(appointment_id)
     except Exception as e:
         print(f"[NOTIFY] Could not queue confirmation for appointment {appointment_id}: {e}")
+
+
+def _avvisa_cliente(appointment_id: int, tipo: str, fra: int = 0) -> None:
+    """Accoda l'email alla cliente. Dopo il `commit`, come per la conferma."""
+    try:
+        from app.tasks.reminders import avvisa_cliente
+        avvisa_cliente.apply_async(args=[appointment_id, tipo], countdown=fra or None)
+    except Exception:
+        log.exception(
+            "avviso alla cliente non accodato", extra={"id_appuntamento": appointment_id, "tipo": tipo},
+        )
 
 
 async def _load_appointment(db: AsyncSession, appointment_id: int) -> Appointment:
@@ -301,8 +315,18 @@ async def update_appointment(
     if "start_time" in dati and dati["start_time"] != a.start_time:
         a.reminder_sent = False
         a.whatsapp_reminder_sent = False
+    inizio_prima = a.start_time
     for field, value in dati.items():
         setattr(a, field, value)
+    # La cliente aveva una conferma con un altro orario. Non per le richieste in
+    # attesa, che avranno la loro conferma, né per chi cambia solo la durata.
+    spostato = (
+        a.status == AppointmentStatus.confirmed
+        and dati.get("start_time") is not None
+        and istante_da_ingresso(dati["start_time"]) != inizio_prima
+    )
+    if spostato and a.spostato_da is None:
+        a.spostato_da = inizio_prima
 
     if payload.service_ids is not None:
         for s in a.appointment_services:
@@ -317,6 +341,10 @@ async def update_appointment(
                     service_id=svc.id,
                     price_snapshot=float(svc.price),
                 ))
+    if spostato:
+        from app.tasks.reminders import ATTESA_SPOSTAMENTO
+        await db.commit()
+        _avvisa_cliente(appointment_id, "spostamento", fra=ATTESA_SPOSTAMENTO)
     await db.flush()
     return _enrich(await _load_appointment(db, appointment_id))
 
@@ -364,10 +392,13 @@ async def cancel_appointment(
     a = await _load_appointment(db, appointment_id)
     if a.status in (AppointmentStatus.completed, AppointmentStatus.cancelled, AppointmentStatus.rejected):
         raise HTTPException(status_code=400, detail="Appuntamento già terminato")
+    # Una richiesta mai confermata non è un appuntamento annullato.
+    tipo = "annullamento" if a.status == AppointmentStatus.confirmed else "rifiuto"
     a.status = AppointmentStatus.cancelled
     a.rejection_reason = payload.reason
     await modifiche.annulla_richieste_aperte(db, a)
-    await db.flush()
+    await db.commit()
+    _avvisa_cliente(appointment_id, tipo)
     return _enrich(await _load_appointment(db, appointment_id))
 
 
@@ -381,10 +412,13 @@ async def reject_appointment(
     a = await _load_appointment(db, appointment_id)
     if a.status not in (AppointmentStatus.pending, AppointmentStatus.confirmed):
         raise HTTPException(status_code=400, detail="Stato non valido per il rifiuto")
+    # Una richiesta mai confermata non è un appuntamento annullato.
+    tipo = "annullamento" if a.status == AppointmentStatus.confirmed else "rifiuto"
     a.status = AppointmentStatus.rejected
     a.rejection_reason = payload.reason
     await modifiche.annulla_richieste_aperte(db, a)
-    await db.flush()
+    await db.commit()
+    _avvisa_cliente(appointment_id, tipo)
     return _enrich(await _load_appointment(db, appointment_id))
 
 

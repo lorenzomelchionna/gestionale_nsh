@@ -190,6 +190,61 @@ async def _async_send_booking_confirmation(appointment_id: int):
         await task_engine.dispose()
 
 
+# ── Il salone rifiuta, annulla o sposta: avviso alla cliente ──────
+
+# Chi trascina un appuntamento spesso lo corregge subito dopo: si aspetta che
+# abbia finito, e parte un avviso solo.
+ATTESA_SPOSTAMENTO = 3 * 60
+
+
+@celery_app.task(name="app.tasks.reminders.avvisa_cliente")
+def avvisa_cliente(appointment_id: int, tipo: str):
+    """`tipo`: «rifiuto», «annullamento» o «spostamento»."""
+    _run_async(_async_avvisa_cliente(appointment_id, tipo))
+
+
+async def _async_avvisa_cliente(appointment_id: int, tipo: str) -> bool:
+    from app.database import create_task_session_factory
+    from app.models.appointment import Appointment, AppointmentStatus, appointment_detail_loads
+    from app.utils.notifications import notify_client_change
+
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            # Bloccata e svuotata prima di spedire: due compiti insieme non
+            # devono trovare entrambi uno spostamento da annunciare.
+            await db.execute(
+                select(Appointment.id).where(Appointment.id == appointment_id).with_for_update()
+            )
+            appt = (await db.execute(
+                select(Appointment).options(*appointment_detail_loads()).where(Appointment.id == appointment_id)
+            )).scalar_one_or_none()
+            if not appt:
+                return False
+            prima = appt.spostato_da
+            if tipo == "spostamento":
+                if prima is None:
+                    return False  # già detto, da uno spostamento successivo
+                if appt.status != AppointmentStatus.confirmed:
+                    return False  # annullato nel frattempo: lo dice l'altro avviso
+            resta = None
+            if tipo == "rifiuto" and appt.sostituisce is not None:
+                # Solo se vale ancora davvero, altrimenti è un rifiuto e basta.
+                if appt.sostituisce.status == AppointmentStatus.confirmed:
+                    resta = appt.sostituisce
+            appt.spostato_da = None
+            await db.commit()
+            appt = (await db.execute(
+                select(Appointment).options(*appointment_detail_loads()).where(Appointment.id == appointment_id)
+                .execution_options(populate_existing=True)
+            )).scalar_one()
+            if tipo == "spostamento" and appt.start_time == prima:
+                return False  # rimesso dov'era: per lei non è cambiato niente
+            return await notify_client_change(db, appt, tipo, prima=prima, resta=resta)
+    finally:
+        await task_engine.dispose()
+
+
 # ── Notifiche ai telefoni dello staff (app) ──────────────────────
 
 # Expo consiglia di guardare le ricevute un quarto d'ora dopo l'invio.

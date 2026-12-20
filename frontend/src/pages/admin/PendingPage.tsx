@@ -7,6 +7,7 @@ import {
   getPendingAppointments, confirmAppointment, rejectAppointment,
 } from '@/services/api'
 import type { Appointment } from '@/types'
+import AvvisoCliente from '@/components/admin/AvvisoCliente'
 import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
 
 export default function PendingPage() {
@@ -151,7 +152,7 @@ function PendingCard({ appointment: a, busy, onConfirm, onReject }: {
       {showReject && (
         <div className="mt-4 pt-4 border-t border-border space-y-3">
           <div>
-            <label className="label">Motivo del rifiuto (opzionale)</label>
+            <label className="label">Motivo del rifiuto, lo legge la cliente (opzionale)</label>
             <input
               className="input"
               placeholder="Es. orario non disponibile"
@@ -160,6 +161,7 @@ function PendingCard({ appointment: a, busy, onConfirm, onReject }: {
               autoFocus
             />
           </div>
+          <AvvisoCliente appuntamento={a} />
           <div className="flex gap-2">
             <button
               onClick={() => { onReject(reason || undefined); setShowReject(false) }}

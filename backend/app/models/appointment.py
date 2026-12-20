@@ -61,6 +61,12 @@ class Appointment(Base):
     confirmation_sent_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # L'orario che la cliente conosce, finché non le si è detto che è
+    # cambiato (2026-12-20). Lo scrive lo spostamento, lo svuota l'email: due
+    # spostamenti di fila fanno un avviso solo, dal primo orario all'ultimo.
+    spostato_da: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

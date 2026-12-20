@@ -26,6 +26,7 @@ import { EmptyState, Segmented } from '@/components/ui'
 import clsx from 'clsx'
 import { serviceBlockStyle } from '@/utils/serviceColor'
 import { useAuthStore } from '@/store/authStore'
+import AvvisoCliente from '@/components/admin/AvvisoCliente'
 import ProdottiVenduti, { type RigaVendita, rigaValida, prezzoRiga, totaleProdotti } from '@/components/admin/ProdottiVenduti'
 
 interface DragState {
@@ -789,6 +790,8 @@ export default function CalendarPage() {
       {pendingMove && (() => {
         const fromCollab = collaborators.find(c => c.id === pendingMove.originalCollaboratorId)
         const toCollab = collaborators.find(c => c.id === pendingMove.collaboratorId)
+        const spostato = appointments.find(a => a.id === pendingMove.id)
+        const orarioCambiato = !!spostato && parseISO(spostato.start_time).getTime() !== pendingMove.start.getTime()
         const collabChanged = pendingMove.collaboratorId !== pendingMove.originalCollaboratorId
         return (
           <Sheet
@@ -834,6 +837,9 @@ export default function CalendarPage() {
                     {fromCollab?.first_name ?? '–'} → {toCollab?.first_name ?? '–'}
                   </span>
                 </p>
+              )}
+              {spostato && orarioCambiato && pendingMove.start > new Date() && (
+                <AvvisoCliente appuntamento={spostato} sposta />
               )}
               {moveMut.isError && (
                 <p className="text-danger">
@@ -1772,10 +1778,11 @@ function AppointmentModal({
         <div className="mt-4 border-t border-rule pt-4 space-y-2">
           <textarea
             className="input text-sm" rows={2}
-            placeholder="Motivo rifiuto (opzionale)"
+            placeholder="Motivo, lo legge la cliente (opzionale)"
             value={rejectReason}
             onChange={e => setRejectReason(e.target.value)}
           />
+          <AvvisoCliente appuntamento={appointment} />
           <button onClick={() => { onReject(rejectReason || undefined) }} className="btn-danger btn-sm">
             Conferma rifiuto
           </button>
@@ -1791,10 +1798,11 @@ function AppointmentModal({
           <textarea
             className="input text-sm"
             rows={2}
-            placeholder="Motivo annullamento (opzionale)…"
+            placeholder="Motivo, lo legge la cliente (opzionale)"
             value={cancelReason}
             onChange={e => setCancelReason(e.target.value)}
           />
+          <AvvisoCliente appuntamento={appointment} />
           <div className="flex gap-2">
             <button onClick={() => setShowCancelForm(false)} className="btn-secondary btn-sm flex-1">
               Indietro

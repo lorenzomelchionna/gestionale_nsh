@@ -41,6 +41,26 @@ TESTO_APPROVATO_PROMEMORIA = (
     "il {{2}} alle {{3}} con {{4}}. A presto!"
 )
 
+# I quattro avvisi del 2026-12-20, **ancora da far approvare**: sono i testi da
+# mandare a Meta. Se in approvazione cambia una parola, va cambiata anche qui.
+# Il motivo scritto dal salone non c'è: è testo libero, e sta nell'email.
+TESTO_APPROVATO_RIFIUTO = (
+    "Ciao {{1}}, non possiamo accettare la tua richiesta per il {{2}} alle {{3}}. "
+    "Puoi scegliere un altro orario dal sito o chiamarci."
+)
+TESTO_APPROVATO_MODIFICA_RIFIUTATA = (
+    "Ciao {{1}}, non possiamo spostare il tuo appuntamento al {{2}} alle {{3}}. "
+    "Resta valido quello del {{4}} alle {{5}}: ti aspettiamo. Se non puoi venire, chiamaci."
+)
+TESTO_APPROVATO_ANNULLAMENTO = (
+    "Ciao {{1}}, il tuo appuntamento del {{2}} alle {{3}} è stato annullato dal salone. "
+    "Per fissarne un altro prenota dal sito o chiamaci."
+)
+TESTO_APPROVATO_SPOSTAMENTO = (
+    "Ciao {{1}}, il tuo appuntamento è stato spostato al {{2}} alle {{3}} con {{4}}. "
+    "Se non ti va bene, chiamaci."
+)
+
 
 def _compila(approvato: str, variabili: dict[str, str]) -> str:
     """Riempie `{{1}}`, `{{2}}`… come farebbe Meta col template.
@@ -314,6 +334,59 @@ async def send_reminder_message(appointment, cfg, *, finestra_aperta: bool = Fal
         ripiego=message,
         approvato=TESTO_APPROVATO_PROMEMORIA,
         finestra_aperta=finestra_aperta,
+    )
+
+
+def avvisi_cliente_accesi() -> bool:
+    """Se rifiuto, annullamento e spostamento possono andare su WhatsApp.
+
+    Tutti e quattro i template o niente. A differenza di conferma e promemoria
+    qui non c'è ripiego a testo libero: fuori dalla finestra di 24 ore Twilio
+    lo accetta e poi non lo consegna, e il salone crederebbe avvisata una
+    cliente che non sa niente. Tutti insieme, così le schermate possono dire
+    con un sì o un no se il messaggio arriva.
+    """
+    return _is_configured() and all((
+        settings.TWILIO_TEMPLATE_RIFIUTO,
+        settings.TWILIO_TEMPLATE_MODIFICA_RIFIUTATA,
+        settings.TWILIO_TEMPLATE_ANNULLAMENTO,
+        settings.TWILIO_TEMPLATE_SPOSTAMENTO,
+    ))
+
+
+def _data_e_ora(momento) -> tuple[str, str]:
+    m = ora_salone(momento)
+    return m.strftime("%d/%m/%Y"), m.strftime("%H:%M")
+
+
+async def send_client_change(
+    appointment, tipo: str, *, prima=None, resta=None, finestra_aperta: bool = False
+) -> None:
+    """Il salone ha rifiutato, annullato o spostato. Da chiamare solo con
+    `avvisi_cliente_accesi()`. `prima` e `resta` come nelle email."""
+    client = appointment.client
+    if tipo == "rifiuto" and resta is not None:
+        sid, testo = settings.TWILIO_TEMPLATE_MODIFICA_RIFIUTATA, TESTO_APPROVATO_MODIFICA_RIFIUTATA
+        valori = [*_data_e_ora(appointment.start_time), *_data_e_ora(resta.start_time)]
+    elif tipo == "rifiuto":
+        sid, testo = settings.TWILIO_TEMPLATE_RIFIUTO, TESTO_APPROVATO_RIFIUTO
+        valori = [*_data_e_ora(appointment.start_time)]
+    elif tipo == "annullamento":
+        sid, testo = settings.TWILIO_TEMPLATE_ANNULLAMENTO, TESTO_APPROVATO_ANNULLAMENTO
+        valori = [*_data_e_ora(prima or appointment.start_time)]
+    elif tipo == "spostamento":
+        collab = appointment.collaborator
+        sid, testo = settings.TWILIO_TEMPLATE_SPOSTAMENTO, TESTO_APPROVATO_SPOSTAMENTO
+        valori = [
+            *_data_e_ora(appointment.start_time),
+            f"{collab.first_name} {collab.last_name}" if collab else "il collaboratore",
+        ]
+    else:
+        raise ValueError(f"avviso sconosciuto: {tipo}")
+    variabili = {str(i): v for i, v in enumerate([client.first_name, *valori], start=1)}
+    await send_whatsapp_template(
+        client.phone, sid, variabili,
+        ripiego=_compila(testo, variabili), approvato=testo, finestra_aperta=finestra_aperta,
     )
 
 

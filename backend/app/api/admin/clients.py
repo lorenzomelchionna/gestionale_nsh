@@ -19,6 +19,7 @@ from app.dependencies import get_current_user, require_admin
 from app.services import client_merge, portal_account, ricerca_clienti, sessioni_app
 from app.services.chat import collega_conversazione, ricollega_numero
 from app.utils.auth import hash_password
+from app.utils.notifications import avvisi_su_whatsapp
 
 router = APIRouter(prefix="/clients", tags=["Clients"])
 
@@ -304,4 +305,5 @@ async def get_client_appointments(
         .order_by(Appointment.start_time.desc())
     )
     appointments = result.scalars().all()
-    return [AppointmentOutWithNames.from_appointment(a) for a in appointments]
+    whatsapp = await avvisi_su_whatsapp(db)
+    return [AppointmentOutWithNames.from_appointment(a, whatsapp) for a in appointments]

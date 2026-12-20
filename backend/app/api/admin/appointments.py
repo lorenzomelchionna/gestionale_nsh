@@ -24,6 +24,7 @@ from app.services.vendite import scala_venduti
 from app.services import modifiche
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
+from app.utils.notifications import avvisi_su_whatsapp
 from app.utils.tempo import istante, istante_da_ingresso, oggi_salone, ora_salone
 from app.services.availability import salone_chiuso
 from app.services.esporta import ESCLUSI, foglio_appuntamenti
@@ -45,7 +46,7 @@ def _trigger_booking_confirmation(appointment_id: int):
 
 
 def _avvisa_cliente(appointment_id: int, tipo: str, fra: int = 0) -> None:
-    """Accoda l'email alla cliente. Dopo il `commit`, come per la conferma."""
+    """Accoda l'avviso alla cliente. Dopo il `commit`, come per la conferma."""
     try:
         from app.tasks.reminders import avvisa_cliente
         avvisa_cliente.apply_async(args=[appointment_id, tipo], countdown=fra or None)
@@ -67,7 +68,13 @@ async def _load_appointment(db: AsyncSession, appointment_id: int) -> Appointmen
     return a
 
 
-_enrich = AppointmentOutWithNames.from_appointment
+async def _arricchisci(db: AsyncSession, appuntamenti) -> List[AppointmentOutWithNames]:
+    whatsapp = await avvisi_su_whatsapp(db)
+    return [AppointmentOutWithNames.from_appointment(a, whatsapp) for a in appuntamenti]
+
+
+async def _risposta(db: AsyncSession, a: Appointment) -> AppointmentOutWithNames:
+    return (await _arricchisci(db, [a]))[0]
 
 
 @router.get("", response_model=PaginatedResponse[AppointmentOutWithNames])
@@ -126,7 +133,7 @@ async def list_appointments(
     )
     result = await db.execute(q.order_by(ordering, Appointment.id).offset((page - 1) * page_size).limit(page_size))
     return PaginatedResponse(
-        items=[_enrich(a) for a in result.scalars().all()],
+        items=await _arricchisci(db, result.scalars().all()),
         total=total, page=page, page_size=page_size, pages=-(-total // page_size),
     )
 
@@ -142,7 +149,7 @@ async def list_pending(
         .where(Appointment.status == AppointmentStatus.pending)
         .order_by(Appointment.created_at)
     )
-    return [_enrich(a) for a in result.scalars().all()]
+    return await _arricchisci(db, result.scalars().all())
 
 
 #: Più di un anno in un file non serve a niente in salone e pesa sul server.
@@ -280,7 +287,7 @@ async def create_appointment(
     await db.commit()
     _trigger_booking_confirmation(appt.id)
 
-    return _enrich(await _load_appointment(db, appt.id))
+    return await _risposta(db, await _load_appointment(db, appt.id))
 
 
 @router.get("/{appointment_id}", response_model=AppointmentOutWithNames)
@@ -289,7 +296,7 @@ async def get_appointment(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
 @router.put("/{appointment_id}", response_model=AppointmentOutWithNames)
@@ -346,7 +353,7 @@ async def update_appointment(
         await db.commit()
         _avvisa_cliente(appointment_id, "spostamento", fra=ATTESA_SPOSTAMENTO)
     await db.flush()
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
 @router.delete("/{appointment_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -379,7 +386,7 @@ async def confirm_appointment(
     # was rolled back.
     await db.commit()
     _trigger_booking_confirmation(appointment_id)
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
 @router.post("/{appointment_id}/cancel", response_model=AppointmentOutWithNames)
@@ -399,7 +406,7 @@ async def cancel_appointment(
     await modifiche.annulla_richieste_aperte(db, a)
     await db.commit()
     _avvisa_cliente(appointment_id, tipo)
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
 @router.post("/{appointment_id}/reject", response_model=AppointmentOutWithNames)
@@ -419,7 +426,7 @@ async def reject_appointment(
     await modifiche.annulla_richieste_aperte(db, a)
     await db.commit()
     _avvisa_cliente(appointment_id, tipo)
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
 @router.post("/{appointment_id}/reschedule", response_model=AppointmentOutWithNames)
@@ -433,7 +440,7 @@ async def reschedule_appointment(
     a.status = AppointmentStatus.rescheduled
     a.alternative_time = payload.alternative_time
     await db.flush()
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
 @router.post("/{appointment_id}/checkout", response_model=AppointmentOutWithNames)
@@ -494,7 +501,7 @@ async def checkout_appointment(
     if payload.products:
         await _vendi_prodotti(db, a, payload)
     await db.flush()
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
 async def _vendi_prodotti(db: AsyncSession, a: Appointment, payload: AppointmentCheckout) -> None:
@@ -546,4 +553,4 @@ async def complete_appointment(
         if nota:
             a.visit_notes = nota
     await db.flush()
-    return _enrich(await _load_appointment(db, appointment_id))
+    return await _risposta(db, await _load_appointment(db, appointment_id))

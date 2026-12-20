@@ -527,6 +527,50 @@
     ],
     "type": "object"
    },
+   "ChiusuraSalone": {
+    "properties": {
+     "al": {
+      "format": "date",
+      "type": "string"
+     },
+     "dal": {
+      "format": "date",
+      "type": "string"
+     },
+     "nota": {
+      "default": "",
+      "maxLength": 80,
+      "type": "string"
+     }
+    },
+    "required": [
+     "dal",
+     "al"
+    ],
+    "type": "object"
+   },
+   "ChiusureOut": {
+    "properties": {
+     "closed_dates": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ChiusuraSalone"
+      },
+      "type": "array"
+     },
+     "closed_weekdays": {
+      "default": [
+       0,
+       1
+      ],
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
    "CollaboratorOut": {
     "properties": {
      "color": {
@@ -2166,6 +2210,23 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/PaginatedResponse_ServiceOut_"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   }
+  },
+  "/api/admin/settings/chiusure": {
+   "get": {
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChiusureOut"
         }
        }
       },

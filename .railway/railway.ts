@@ -91,6 +91,9 @@ export default defineRailway(() => {
     healthcheckTimeout: 30,
     replicas: { "europe-west4-drams3a": 1 },
     deploy: { restartPolicyMaxRetries: 3 },
+    // Per l'app dei telefoni (2026-12-20): chiama sempre questo indirizzo e
+    // mai quello di Railway, così il server può cambiare casa.
+    domains: ["api.newstylehair.it"],
     networking: { privateNetworkEndpoint: "gestionalensh" },
     env: { ACCESS_TOKEN_EXPIRE_MINUTES: preserve(), ADMIN_EMAIL: preserve(), ALGORITHM: preserve(), APP_ENV: preserve(), BREVO_API_KEY: preserve(), BREVO_WEBHOOK_TOKEN: preserve(), DATABASE_URL: Postgres.env.DATABASE_URL, EMAILS_FROM_EMAIL: MITTENTE, EMAILS_FROM_NAME: preserve(), FRONTEND_URL: preserve(), REDIS_URL: Redis.env.REDIS_URL, REFRESH_TOKEN_EXPIRE_DAYS: preserve(), SECRET_KEY: preserve(), SEED_DEMO: preserve(), SMTP_HOST: preserve(), SMTP_PASSWORD: preserve(), SMTP_PORT: preserve(), SMTP_USER: preserve(), TWILIO_ACCOUNT_SID: preserve(), TWILIO_AUTH_TOKEN: preserve(), TWILIO_TEMPLATE_CONFERMA: preserve(), TWILIO_TEMPLATE_PROMEMORIA: preserve(), TWILIO_TEMPLATE_VERIFICA: preserve(), TWILIO_WHATSAPP_FROM: preserve(), TWILIO_STATUS_CALLBACK_URL: STATO_TWILIO, SENTRY_DSN: preserve(), API_URL: API_PUBBLICA },
   });

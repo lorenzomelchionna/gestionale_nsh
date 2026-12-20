@@ -44,6 +44,7 @@ ROTTE: tuple[tuple[str, str], ...] = (
     ("get", "/api/admin/services"),
     ("get", "/api/admin/absences"),
     ("get", "/api/admin/extra-days"),
+    ("get", "/api/admin/settings/chiusure"),
     # Richieste
     ("get", "/api/admin/appointments/pending"),
     ("post", "/api/admin/appointments/{appointment_id}/confirm"),

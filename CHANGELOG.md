@@ -8,6 +8,18 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.16.0] — 2026-12-20
+
+### Novità
+
+- la cliente riceve un'email se il salone rifiuta, annulla o sposta
+
+### Correzioni
+
+- le rotte del portale entrano nel contratto dell'app
+- la modifica di un appuntamento entra nel contratto dell'app
+- l'app legge i giorni di chiusura e ha il suo indirizzo
+
 ## [1.15.1] — 2026-12-20
 
 ### Correzioni

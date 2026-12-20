@@ -210,25 +210,8 @@ async def send_birthday_greeting(client) -> None:
     await send_email(client.email, subject, body)
 
 
-async def send_booking_confirmation_email(appointment) -> None:
-    """Email confirmation sent immediately when an appointment is confirmed."""
-    client = appointment.client
-    if not client or not client.email:
-        return
-    collab = appointment.collaborator
-    # `ora_salone` e non `strftime` diretto: `start_time` è un istante in UTC,
-    # e scriverlo senza convertire annuncerebbe alla cliente un orario due ore
-    # prima di quello che vede in agenda (una d'inverno).
-    start = ora_salone(appointment.start_time).strftime("%d/%m/%Y alle %H:%M")
-    collab_name = f"{collab.first_name} {collab.last_name}" if collab else "il collaboratore"
-    subject = f"Prenotazione confermata – {start}"
-    # Una richiesta di cambio confermata: chi aveva salvato il vecchio
-    # orario nel calendario se lo ritroverebbe accanto al nuovo.
-    vecchio = (
-        "<p>Se avevi salvato nel calendario l'orario precedente, cancellalo: "
-        "vale questo.</p>"
-        if getattr(appointment, "replaces_appointment_id", None) else ""
-    )
+def _salva_nel_calendario(appointment) -> tuple[list[Allegato] | None, str]:
+    """L'allegato e i pulsanti per il calendario, nella conferma e nello spostamento."""
     # Il calendario è un di più: se per qualunque motivo non si riesce a
     # preparare, la conferma parte lo stesso, senza.
     try:
@@ -250,6 +233,29 @@ async def send_booking_confirmation_email(appointment) -> None:
     except Exception:
         log.exception("evento del calendario non preparato", extra={"id_appuntamento": getattr(appointment, "id", None)})
         allegati, salva = None, ""
+    return allegati, salva
+
+
+async def send_booking_confirmation_email(appointment) -> None:
+    """Email confirmation sent immediately when an appointment is confirmed."""
+    client = appointment.client
+    if not client or not client.email:
+        return
+    collab = appointment.collaborator
+    # `ora_salone` e non `strftime` diretto: `start_time` è un istante in UTC,
+    # e scriverlo senza convertire annuncerebbe alla cliente un orario due ore
+    # prima di quello che vede in agenda (una d'inverno).
+    start = ora_salone(appointment.start_time).strftime("%d/%m/%Y alle %H:%M")
+    collab_name = f"{collab.first_name} {collab.last_name}" if collab else "il collaboratore"
+    subject = f"Prenotazione confermata – {start}"
+    # Una richiesta di cambio confermata: chi aveva salvato il vecchio
+    # orario nel calendario se lo ritroverebbe accanto al nuovo.
+    vecchio = (
+        "<p>Se avevi salvato nel calendario l'orario precedente, cancellalo: "
+        "vale questo.</p>"
+        if getattr(appointment, "replaces_appointment_id", None) else ""
+    )
+    allegati, salva = _salva_nel_calendario(appointment)
     body = f"""
     <h2>New Style Hair</h2>
     <p>Ciao {esc(client.first_name)},</p>
@@ -417,18 +423,91 @@ async def send_password_reset_email(to_email: str, first_name: str, reset_url: s
     await send_email(to_email, subject, body)
 
 
-async def send_booking_status_email(appointment, status_msg: str) -> None:
+def _come_si_dice(momento) -> str:
+    return ora_salone(momento).strftime("%d/%m/%Y alle %H:%M")
+
+
+def _motivo(appointment) -> str:
+    testo = (appointment.rejection_reason or "").strip()
+    return f"<p>Motivo: <em>{esc(testo)}</em></p>" if testo else ""
+
+
+def _per_prenotare() -> str:
+    url = f"{settings.FRONTEND_URL.rstrip('/')}/booking"
+    return (
+        f'<p>Per scegliere un altro orario: <a href="{esc(url)}">{esc(url)}</a>, '
+        "oppure chiama il salone.</p>"
+    )
+
+
+async def send_rejected_email(appointment, resta=None) -> None:
+    """Il salone non accetta una richiesta (2026-12-20).
+
+    Prima non partiva niente: chi aveva prenotato senza account non lo veniva
+    a sapere, chi ce l'ha lo scopriva riaprendo il portale.
+
+    `resta` è l'appuntamento confermato che la cliente voleva cambiare: in
+    quel caso la notizia più importante è che il posto ce l'ha ancora.
+    """
     client = appointment.client
-    if not client or not client.email:
-        return
-    subject = f"Aggiornamento prenotazione – New Style Hair"
-    body = f"""
+    quando = _come_si_dice(appointment.start_time)
+    if resta is not None:
+        fermo = _come_si_dice(resta.start_time)
+        subject = f"Modifica non accettata, resta l'appuntamento del {fermo} – New Style Hair"
+        testo = f"""
+    <p>Non possiamo spostare il tuo appuntamento al <strong>{esc(quando)}</strong>, come avevi chiesto.</p>
+    {_motivo(appointment)}
+    <p><strong>Resta valido quello del {esc(fermo)}</strong>: ti aspettiamo.</p>
+    <p>Se non puoi venire, chiama il salone.</p>"""
+    else:
+        subject = f"Richiesta non accettata – {quando} – New Style Hair"
+        testo = f"""
+    <p>Purtroppo non possiamo accettare la tua richiesta per il <strong>{esc(quando)}</strong>.</p>
+    {_motivo(appointment)}
+    {_per_prenotare()}"""
+    await send_email(client.email, subject, f"""
+    <h2>New Style Hair</h2>
+    <p>Ciao {esc(client.first_name)},</p>{testo}
+    """)
+
+
+async def send_cancelled_email(appointment, quando) -> None:
+    """Il salone annulla un appuntamento confermato (2026-12-20).
+
+    `quando` è l'orario che la cliente conosce: può essere diverso da
+    `start_time`, se l'appuntamento era stato appena spostato.
+    """
+    client = appointment.client
+    detto = _come_si_dice(quando)
+    await send_email(client.email, f"Appuntamento annullato – {detto} – New Style Hair", f"""
     <h2>New Style Hair</h2>
     <p>Ciao {esc(client.first_name)},</p>
-    <p>{esc(status_msg)}</p>
-    <p>Accedi alla tua area personale per maggiori dettagli.</p>
-    """
-    await send_email(client.email, subject, body)
+    <p>Il tuo appuntamento del <strong>{esc(detto)}</strong> è stato <strong>annullato</strong> dal salone.</p>
+    {_motivo(appointment)}
+    {_per_prenotare()}
+    <p>Se l'avevi salvato nel calendario, cancellalo.</p>
+    """)
+
+
+async def send_moved_email(appointment, prima) -> None:
+    """Il salone sposta un appuntamento confermato (2026-12-20)."""
+    client = appointment.client
+    collab = appointment.collaborator
+    nuovo = _come_si_dice(appointment.start_time)
+    con = f"<li>Con: <strong>{esc(f'{collab.first_name} {collab.last_name}')}</strong></li>" if collab else ""
+    allegati, salva = _salva_nel_calendario(appointment)
+    await send_email(client.email, f"Appuntamento spostato al {nuovo} – New Style Hair", f"""
+    <h2>New Style Hair</h2>
+    <p>Ciao {esc(client.first_name)},</p>
+    <p>Il tuo appuntamento del {esc(_come_si_dice(prima))} è stato <strong>spostato</strong>:</p>
+    <ul>
+      <li>Nuova data: <strong>{esc(nuovo)}</strong></li>
+      {con}
+    </ul>
+    {salva}
+    <p>Se avevi salvato nel calendario l'orario precedente, cancellalo: vale questo.</p>
+    <p>Se il nuovo orario non ti va bene, chiama il salone.</p>
+    """, allegati=allegati)
 
 
 async def send_verification_code_email(

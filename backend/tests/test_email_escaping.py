@@ -44,7 +44,7 @@ def _cliente(nome=PAYLOAD):
     return Finto(id=1, first_name=nome, last_name="Test", email="vittima@example.com", phone="+393330000001")
 
 
-def _appuntamento(nome=PAYLOAD):
+def _appuntamento(nome=PAYLOAD, **extra):
     from datetime import datetime, timezone
 
     return Finto(
@@ -55,6 +55,7 @@ def _appuntamento(nome=PAYLOAD):
         end_time=datetime(2026, 8, 10, 11, 0, tzinfo=timezone.utc),
         notes=None,
         appointment_services=[],
+        **{"rejection_reason": None, **extra},
     )
 
 
@@ -97,8 +98,18 @@ class TestGliAltriMittenti:
         await email_util.send_birthday_greeting(_cliente())
         _assert_pulita(spedita)
 
-    async def test_aggiornamento_stato(self, spedita):
-        await email_util.send_booking_status_email(_appuntamento(), "Aggiornata")
+    async def test_richiesta_non_accettata(self, spedita):
+        await email_util.send_rejected_email(_appuntamento(rejection_reason="<script>x</script>"))
+        _assert_pulita(spedita)
+
+    async def test_appuntamento_annullato(self, spedita):
+        a = _appuntamento(rejection_reason="<script>x</script>")
+        await email_util.send_cancelled_email(a, a.start_time)
+        _assert_pulita(spedita)
+
+    async def test_appuntamento_spostato(self, spedita):
+        a = _appuntamento()
+        await email_util.send_moved_email(a, a.start_time)
         _assert_pulita(spedita)
 
     async def test_messaggio_personalizzato(self, spedita):

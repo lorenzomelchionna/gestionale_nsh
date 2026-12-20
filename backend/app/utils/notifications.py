@@ -107,6 +107,37 @@ async def _conferma(db, cfg, client, appointment) -> bool:
     return consegnata
 
 
+async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=None, resta=None) -> bool:
+    """Il salone ha rifiutato, annullato o spostato: lo sa anche la cliente.
+
+    **Solo per email** (decisione di Lorenzo, 2026-12-20): su WhatsApp sarebbe
+    un template a pagamento per ogni messaggio. Chi non ha lasciato l'email va
+    chiamata, e le schermate lo dicono a chi sta rifiutando.
+
+    Come per la conferma, niente per un appuntamento già passato: si annulla
+    anche per rimettere in ordine l'agenda di ieri. `prima` è l'orario che la
+    cliente conosce.
+    """
+    client = appointment.client
+    if not client or not client.email:
+        return False
+    conta = appointment.start_time if tipo == "spostamento" else (prima or appointment.start_time)
+    if conta < adesso():
+        return False
+    try:
+        with invio(tipo, client_id=client.id, appointment_id=appointment.id):
+            if tipo == "rifiuto":
+                await email_util.send_rejected_email(appointment, resta)
+            elif tipo == "annullamento":
+                await email_util.send_cancelled_email(appointment, prima or appointment.start_time)
+            else:
+                await email_util.send_moved_email(appointment, prima)
+    except Exception:
+        _fallita(tipo, "email", id_appuntamento=appointment.id)
+        return False
+    return True
+
+
 async def notify_appointment_reminder(db: AsyncSession, appointment) -> bool:
     """Sent X hours before the appointment (cfg.whatsapp_reminder_hours).
 

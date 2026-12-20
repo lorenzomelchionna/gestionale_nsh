@@ -139,6 +139,8 @@ export interface Appointment {
   // enriched fields
   client_name?: string
   client_phone?: string | null
+  /** Se rifiuto, annullamento e spostamento le arrivano per email. */
+  client_has_email?: boolean
   collaborator_name?: string
   total_price?: number
   /** Incassato per i servizi, e come ('contanti' | 'carta' | 'misto'); null se non ancora. */

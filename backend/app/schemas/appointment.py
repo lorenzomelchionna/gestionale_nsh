@@ -108,6 +108,9 @@ class AppointmentOutWithNames(AppointmentOut):
     # Il telefono della cliente: senza internet in salone (2026-11-27) è
     # l'unico modo di avvisarla, e l'agenda salvata per l'offline lo porta.
     client_phone: Optional[str] = None
+    # Se rifiuto, annullamento e spostamento le arrivano per email, o se va
+    # chiamata. Solo sì o no: l'indirizzo qui non serve a nessuno.
+    client_has_email: bool = False
     collaborator_name: str = ""
     service_names: List[str] = []
     # Allineati a `service_names`, `None` per un servizio senza colore: il
@@ -134,6 +137,7 @@ class AppointmentOutWithNames(AppointmentOut):
         out = cls.model_validate(a)
         out.client_name = f"{a.client.first_name} {a.client.last_name}" if a.client else ""
         out.client_phone = a.client.phone if a.client else None
+        out.client_has_email = bool(a.client and a.client.email)
         out.collaborator_name = (
             f"{a.collaborator.first_name} {a.collaborator.last_name}" if a.collaborator else ""
         )

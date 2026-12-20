@@ -125,6 +125,52 @@
     ],
     "type": "object"
    },
+   "AppointmentCreate": {
+    "properties": {
+     "client_id": {
+      "type": "integer"
+     },
+     "collaborator_id": {
+      "type": "integer"
+     },
+     "end_time": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "origin": {
+      "$ref": "#/components/schemas/AppointmentOrigin",
+      "default": "salon"
+     },
+     "service_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "start_time": {
+      "format": "date-time",
+      "type": "string"
+     }
+    },
+    "required": [
+     "client_id",
+     "collaborator_id",
+     "start_time",
+     "end_time",
+     "service_ids"
+    ],
+    "type": "object"
+   },
    "AppointmentOrigin": {
     "enum": [
      "salon",
@@ -151,6 +197,10 @@
        "$ref": "#/components/schemas/AppointmentServiceOut"
       },
       "type": "array"
+     },
+     "client_has_email": {
+      "default": false,
+      "type": "boolean"
      },
      "client_id": {
       "type": "integer"
@@ -394,6 +444,76 @@
     ],
     "type": "string"
    },
+   "AppointmentUpdate": {
+    "properties": {
+     "collaborator_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "end_time": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "service_ids": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "start_time": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "visit_notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object"
+   },
    "ChatMediaOut": {
     "properties": {
      "content_type": {
@@ -524,6 +644,84 @@
     "required": [
      "p256dh",
      "auth"
+    ],
+    "type": "object"
+   },
+   "ChiusuraSalone": {
+    "properties": {
+     "al": {
+      "format": "date",
+      "type": "string"
+     },
+     "dal": {
+      "format": "date",
+      "type": "string"
+     },
+     "nota": {
+      "default": "",
+      "maxLength": 80,
+      "type": "string"
+     }
+    },
+    "required": [
+     "dal",
+     "al"
+    ],
+    "type": "object"
+   },
+   "ChiusureOut": {
+    "properties": {
+     "closed_dates": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ChiusuraSalone"
+      },
+      "type": "array"
+     },
+     "closed_weekdays": {
+      "default": [
+       0,
+       1
+      ],
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "ClientRegister": {
+    "properties": {
+     "birth_date": {
+      "format": "date",
+      "type": "string"
+     },
+     "email": {
+      "format": "email",
+      "type": "string"
+     },
+     "first_name": {
+      "type": "string"
+     },
+     "last_name": {
+      "type": "string"
+     },
+     "password": {
+      "minLength": 10,
+      "type": "string"
+     },
+     "phone": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "first_name",
+     "last_name",
+     "phone",
+     "email",
+     "password",
+     "birth_date"
     ],
     "type": "object"
    },
@@ -855,6 +1053,38 @@
     ],
     "type": "object"
    },
+   "DayAvailability": {
+    "properties": {
+     "date": {
+      "format": "date",
+      "type": "string"
+     },
+     "slots": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "date",
+     "slots"
+    ],
+    "type": "object"
+   },
+   "EmailVerification": {
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "email": {
+      "format": "email",
+      "type": "string"
+     }
+    },
+    "required": [
+     "email",
+     "code"
+    ],
+    "type": "object"
+   },
    "ExtraDayOut": {
     "properties": {
      "collaborator_id": {
@@ -944,6 +1174,17 @@
      "outbound"
     ],
     "type": "string"
+   },
+   "MessageResponse": {
+    "properties": {
+     "message": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "message"
+    ],
+    "type": "object"
    },
    "MessageStatus": {
     "enum": [
@@ -1065,6 +1306,213 @@
     ],
     "type": "object"
    },
+   "PasswordResetRequest": {
+    "properties": {
+     "email": {
+      "format": "email",
+      "type": "string"
+     }
+    },
+    "required": [
+     "email"
+    ],
+    "type": "object"
+   },
+   "PhoneChange": {
+    "properties": {
+     "email": {
+      "format": "email",
+      "type": "string"
+     },
+     "password": {
+      "type": "string"
+     },
+     "phone": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "email",
+     "password",
+     "phone"
+    ],
+    "type": "object"
+   },
+   "PhoneChangeResult": {
+    "properties": {
+     "phone": {
+      "type": "string"
+     },
+     "whatsapp_sent": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "whatsapp_sent",
+     "phone"
+    ],
+    "type": "object"
+   },
+   "PhoneResendResult": {
+    "properties": {
+     "message": {
+      "type": "string"
+     },
+     "whatsapp_sent": {
+      "default": true,
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "message"
+    ],
+    "type": "object"
+   },
+   "PhoneVerification": {
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "email": {
+      "format": "email",
+      "type": "string"
+     }
+    },
+    "required": [
+     "email",
+     "code"
+    ],
+    "type": "object"
+   },
+   "PhoneVerificationRequired": {
+    "properties": {
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "phone_verification_required": {
+      "default": true,
+      "type": "boolean"
+     },
+     "whatsapp_sent": {
+      "default": true,
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "PortalAppointmentOut": {
+    "properties": {
+     "alternative_time": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "change_deadline": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "client_id": {
+      "type": "integer"
+     },
+     "collaborator_id": {
+      "type": "integer"
+     },
+     "collaborator_name": {
+      "default": "",
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "end_time": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "origin": {
+      "$ref": "#/components/schemas/AppointmentOrigin"
+     },
+     "rejection_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "replaces_appointment_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "service_ids": {
+      "default": [],
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     },
+     "service_names": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "start_time": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "status": {
+      "$ref": "#/components/schemas/AppointmentStatus"
+     },
+     "total_price": {
+      "default": 0.0,
+      "type": "number"
+     }
+    },
+    "required": [
+     "id",
+     "client_id",
+     "collaborator_id",
+     "start_time",
+     "end_time",
+     "status",
+     "origin",
+     "created_at"
+    ],
+    "type": "object"
+   },
    "ReplyRequest": {
     "properties": {
      "body": {
@@ -1075,6 +1523,21 @@
     },
     "required": [
      "body"
+    ],
+    "type": "object"
+   },
+   "ResendResult": {
+    "properties": {
+     "email_sent": {
+      "default": true,
+      "type": "boolean"
+     },
+     "message": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "message"
     ],
     "type": "object"
    },
@@ -1394,6 +1857,25 @@
     ],
     "type": "object"
    },
+   "TokenResponse": {
+    "properties": {
+     "access_token": {
+      "type": "string"
+     },
+     "refresh_token": {
+      "type": "string"
+     },
+     "token_type": {
+      "default": "bearer",
+      "type": "string"
+     }
+    },
+    "required": [
+     "access_token",
+     "refresh_token"
+    ],
+    "type": "object"
+   },
    "UltimoInArrivo": {
     "properties": {
      "conversation_id": {
@@ -1424,6 +1906,26 @@
      "conversation_id",
      "display_name",
      "preview"
+    ],
+    "type": "object"
+   },
+   "VerificationRequired": {
+    "properties": {
+     "email": {
+      "format": "email",
+      "type": "string"
+     },
+     "email_sent": {
+      "default": true,
+      "type": "boolean"
+     },
+     "verification_required": {
+      "default": true,
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "email"
     ],
     "type": "object"
    }
@@ -1651,6 +2153,50 @@
       }
      }
     ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AppointmentOutWithNames"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   },
+   "put": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "appointment_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "forza_chiusura",
+      "required": false,
+      "schema": {
+       "default": false,
+       "type": "boolean"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppointmentUpdate"
+       }
+      }
+     },
+     "required": true
+    },
     "responses": {
      "200": {
       "content": {
@@ -2175,6 +2721,23 @@
     "x-permesso": "staff"
    }
   },
+  "/api/admin/settings/chiusure": {
+   "get": {
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChiusureOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   }
+  },
   "/api/admin/team/{user_id}/app-sessions": {
    "get": {
     "parameters": [
@@ -2431,6 +2994,588 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/StatoApp"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/appointments": {
+   "get": {
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/PortalAppointmentOut"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "client"
+   },
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppointmentCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PortalAppointmentOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "client"
+   }
+  },
+  "/api/public/appointments/{appointment_id}/accept-alternative": {
+   "post": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "appointment_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MessageResponse"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "client"
+   }
+  },
+  "/api/public/appointments/{appointment_id}/cancel": {
+   "post": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "appointment_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MessageResponse"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "client"
+   }
+  },
+  "/api/public/appointments/{appointment_id}/change": {
+   "post": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "appointment_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppointmentCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PortalAppointmentOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "client"
+   }
+  },
+  "/api/public/appointments/{appointment_id}/reject-alternative": {
+   "post": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "appointment_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MessageResponse"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "client"
+   }
+  },
+  "/api/public/auth/change-phone": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PhoneChange"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PhoneChangeResult"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/auth/forgot-password": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasswordResetRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MessageResponse"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/auth/register": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClientRegister"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VerificationRequired"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/auth/resend-code": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasswordResetRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ResendResult"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/auth/resend-phone-code": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasswordResetRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PhoneResendResult"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/auth/verify-email": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EmailVerification"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "$ref": "#/components/schemas/TokenResponse"
+          },
+          {
+           "$ref": "#/components/schemas/PhoneVerificationRequired"
+          }
+         ]
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/auth/verify-phone": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PhoneVerification"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TokenResponse"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/availability": {
+   "get": {
+    "parameters": [
+     {
+      "in": "query",
+      "name": "collaborator_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "target_date",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "service_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     {
+      "in": "query",
+      "name": "service_ids",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "integer"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     {
+      "in": "query",
+      "name": "sostituisce",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/availability/calendar": {
+   "get": {
+    "parameters": [
+     {
+      "in": "query",
+      "name": "collaborator_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "start_date",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "end_date",
+      "required": true,
+      "schema": {
+       "format": "date",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "service_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     {
+      "in": "query",
+      "name": "service_ids",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "integer"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     {
+      "in": "query",
+      "name": "sostituisce",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DayAvailability"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/collaborators": {
+   "get": {
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/CollaboratorOut"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "public"
+   }
+  },
+  "/api/public/services": {
+   "get": {
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ServiceOut"
+         },
+         "type": "array"
         }
        }
       },

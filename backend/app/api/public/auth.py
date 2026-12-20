@@ -729,6 +729,7 @@ async def reset_password(
     account.reset_token = None
     account.reset_token_expires = None
     await sessioni_app.chiudi_tutte(db, account, "password_cambiata")
+    await db.commit()  # prima di rispondere: i telefoni devono essere già fuori
     # Un cambio password riuscito è il singolo evento che più spesso segna il
     # passaggio di un account da una persona a un'altra. Se una cliente dice
     # «non entro più», questa riga dice quando la password è stata cambiata e

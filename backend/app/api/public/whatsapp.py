@@ -34,6 +34,7 @@ from app.services.chat import record_inbound
 from app.services.registro import aggiorna_stato
 from app.utils.twilio_webhook import is_valid_twilio_request
 
+import asyncio
 import logging
 
 router = APIRouter(prefix="/whatsapp", tags=["WhatsApp"])
@@ -56,12 +57,20 @@ MAX_WEBHOOK_BYTES = 64 * 1024
 
 
 def _trigger_message_push(conversation_id: int):
-    """Avvisa i telefoni dello staff. Se la coda non risponde il messaggio è
-    già salvato, e Twilio deve comunque avere il suo 200: un errore qui lo
-    farebbe ritentare per niente."""
+    from app.tasks.reminders import push_staff
+    push_staff.delay("messaggio", conversation_id)
+
+
+async def _avvisa_staff(db: AsyncSession, conversation_id: int) -> None:
+    """Accoda l'avviso ai telefoni dello staff, se ce n'è almeno uno.
+
+    Non solleva mai: il messaggio è già salvato, e Twilio deve avere il suo
+    200 o lo rimanderebbe per niente. In un thread perché `.delay()` è
+    bloccante, e con Redis giù fermerebbe per secondi tutto il gestionale.
+    """
     try:
-        from app.tasks.reminders import push_staff
-        push_staff.delay("messaggio", conversation_id)
+        if await push.staff_iscritto(db):
+            await asyncio.to_thread(_trigger_message_push, conversation_id)
     except Exception:
         log.exception("notifica del messaggio non accodata")
 
@@ -170,8 +179,7 @@ async def whatsapp_webhook(
         if messaggio is not None:
             id_conversazione = messaggio.conversation_id
             await db.commit()
-            if await push.staff_iscritto(db):
-                _trigger_message_push(id_conversazione)
+            await _avvisa_staff(db, id_conversazione)
 
     return Response(content=EMPTY_TWIML, media_type="application/xml")
 

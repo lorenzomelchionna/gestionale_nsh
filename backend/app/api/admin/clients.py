@@ -230,6 +230,7 @@ async def reset_client_password(
     account.reset_token = None
     account.reset_token_expires = None
     await sessioni_app.chiudi_tutte(db, account, "password_cambiata")
+    await db.commit()  # prima di rispondere: i telefoni devono essere già fuori
 
     # `via` distingue questo reset da quello self-service, che scrive lo stesso
     # nome di evento: chi guarda il registro deve poter dire se la password

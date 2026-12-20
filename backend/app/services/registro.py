@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
+from app.database import NASCONDI_VALORI
 from app.models.registro_messaggi import RegistroMessaggio
 
 log = logging.getLogger("nsh.notifiche")
@@ -100,7 +101,9 @@ _fabbrica: Optional[async_sessionmaker] = None
 def _sessioni() -> async_sessionmaker:
     global _fabbrica
     if _fabbrica is None:
-        motore = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+        motore = create_async_engine(
+            settings.DATABASE_URL, poolclass=NullPool, hide_parameters=NASCONDI_VALORI
+        )
         _fabbrica = async_sessionmaker(motore, class_=AsyncSession, expire_on_commit=False)
     return _fabbrica
 

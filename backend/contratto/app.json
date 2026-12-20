@@ -1471,7 +1471,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/appointments": {
@@ -1614,7 +1615,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/appointments/pending": {
@@ -1633,7 +1635,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/appointments/{appointment_id}": {
@@ -1659,7 +1662,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/appointments/{appointment_id}/confirm": {
@@ -1685,7 +1689,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/appointments/{appointment_id}/reject": {
@@ -1721,7 +1726,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/appointments/{appointment_id}/reschedule": {
@@ -1757,7 +1763,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/availability": {
@@ -1828,7 +1835,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/chat/conversations": {
@@ -1858,7 +1866,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/chat/conversations/{conversation_id}": {
@@ -1884,7 +1893,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/chat/conversations/{conversation_id}/archive": {
@@ -1919,7 +1929,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/chat/conversations/{conversation_id}/reply": {
@@ -1955,7 +1966,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/chat/messages/{message_id}/media/{index}": {
@@ -1987,7 +1999,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/chat/status": {
@@ -2003,7 +2016,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/chat/unread-count": {
@@ -2019,7 +2033,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/collaborators": {
@@ -2067,7 +2082,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/extra-days": {
@@ -2106,7 +2122,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/services": {
@@ -2154,7 +2171,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "staff"
    }
   },
   "/api/admin/team/{user_id}/app-sessions": {
@@ -2165,6 +2183,8 @@
       "name": "user_id",
       "required": true,
       "schema": {
+       "maximum": 2147483647,
+       "minimum": 1,
        "type": "integer"
       }
      }
@@ -2183,7 +2203,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "admin"
    }
   },
   "/api/admin/team/{user_id}/app-sessions/{session_id}": {
@@ -2194,6 +2215,8 @@
       "name": "user_id",
       "required": true,
       "schema": {
+       "maximum": 2147483647,
+       "minimum": 1,
        "type": "integer"
       }
      },
@@ -2202,6 +2225,8 @@
       "name": "session_id",
       "required": true,
       "schema": {
+       "maximum": 2147483647,
+       "minimum": 1,
        "type": "integer"
       }
      }
@@ -2210,7 +2235,8 @@
      "204": {
       "description": ""
      }
-    }
+    },
+    "x-permesso": "admin"
    }
   },
   "/api/app/auth/login": {
@@ -2236,7 +2262,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "public"
    }
   },
   "/api/app/auth/logout": {
@@ -2245,7 +2272,8 @@
      "204": {
       "description": ""
      }
-    }
+    },
+    "x-permesso": "app"
    }
   },
   "/api/app/auth/refresh": {
@@ -2271,7 +2299,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "public"
    }
   },
   "/api/app/me": {
@@ -2287,7 +2316,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "app"
    }
   },
   "/api/app/push": {
@@ -2296,7 +2326,8 @@
      "204": {
       "description": ""
      }
-    }
+    },
+    "x-permesso": "app"
    },
    "put": {
     "requestBody": {
@@ -2327,7 +2358,8 @@
      "204": {
       "description": ""
      }
-    }
+    },
+    "x-permesso": "app"
    }
   },
   "/api/app/sessions": {
@@ -2346,7 +2378,8 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "app"
    }
   },
   "/api/app/sessions/{session_id}": {
@@ -2357,6 +2390,8 @@
       "name": "session_id",
       "required": true,
       "schema": {
+       "maximum": 2147483647,
+       "minimum": 1,
        "type": "integer"
       }
      }
@@ -2365,7 +2400,8 @@
      "204": {
       "description": ""
      }
-    }
+    },
+    "x-permesso": "app"
    }
   },
   "/api/app/status": {
@@ -2400,8 +2436,10 @@
       },
       "description": ""
      }
-    }
+    },
+    "x-permesso": "public"
    }
   }
- }
+ },
+ "x-rotture": []
 }

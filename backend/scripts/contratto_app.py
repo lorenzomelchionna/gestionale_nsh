@@ -9,7 +9,8 @@ i telefoni con la versione di prima si rompono e da qui non si vede. Perciò
     python scripts/contratto_app.py --rompi    # anche con modifiche incompatibili
 
 Senza `--rompi` si rifiuta di togliere qualcosa. Si usa quando nessuna
-versione ancora ammessa (`APP_VERSIONE_MINIMA`) usa quella parte.
+versione ancora ammessa (`APP_VERSIONE_MINIMA`) usa quella parte, e lascia
+scritto nel file cosa si è rotto (`x-rotture`).
 
 È uno schema OpenAPI valido: i tipi TypeScript dell'app nascono da lì, con
 `npx openapi-typescript app.json -o api.d.ts`.
@@ -120,13 +121,30 @@ def estrai(schema: dict) -> dict:
 
 def attuale() -> dict:
     from app.main import app
-    return estrai(app.openapi())
+    # La matrice dei permessi sa già leggere il livello di ogni rotta.
+    from tests.test_permissions_matrix import actual_guards
+
+    contratto = {**estrai(app.openapi()), "x-rotture": []}
+    livelli = actual_guards()
+    for metodo, percorso in ROTTE:
+        contratto["paths"][percorso][metodo]["x-permesso"] = livelli[(metodo.upper(), percorso)]
+    return contratto
 
 
 # ── Confrontare ───────────────────────────────────────────────────────
 
 TETTI = ("maxLength", "maximum", "exclusiveMaximum", "maxItems")
 PAVIMENTI = ("minLength", "minimum", "exclusiveMinimum", "minItems")
+# Le parole che il confronto sa leggere. Una che non è qui ed è cambiata conta
+# come rottura: meglio un falso allarme che un telefono rotto in silenzio.
+CONOSCIUTE = {
+    "_nome", "type", "format", "enum", "const", "properties", "required", "items",
+    "additionalProperties", "default", "pattern", "discriminator", "examples",
+    *TETTI, *PAVIMENTI,
+}
+# Chi passava deve poter passare ancora.
+PERMESSI_PIU_LARGHI = {"public": set(), "staff": {"public"}, "admin": {"staff", "public"},
+                       "client": {"public"}, "app": {"public"}}
 
 
 class _Confronto:
@@ -148,6 +166,9 @@ class _Confronto:
                 if dopo is None:
                     self.rotture.append(f"{dove}: rotta sparita")
                     continue
+                da, a = prima.get("x-permesso"), dopo.get("x-permesso")
+                if da != a and a not in PERMESSI_PIU_LARGHI.get(da, set()):
+                    self.rotture.append(f"{dove}: permesso da {da} a {a}")
                 self.rotture += self._parametri(dove, prima, dopo)
                 self.rotture += self._corpo(dove, prima, dopo)
                 self.rotture += self._risposte(dove, prima, dopo)
@@ -240,6 +261,13 @@ class _Confronto:
             return [f"{dove}: tipo diverso"]
 
         rotture: list[str] = []
+        for chiave in sorted((prima.keys() | dopo.keys()) - CONOSCIUTE):
+            if prima.get(chiave) != dopo.get(chiave):
+                rotture.append(f"{dove}: «{chiave}» cambiato, non so confrontarlo")
+        # L'app che non manda un valore conta su quello che c'era.
+        if verso == "richiesta" and prima.get("default") != dopo.get("default"):
+            rotture.append(f"{dove}: valore predefinito diverso")
+        rotture += self._altri_campi(prima, dopo, verso, dove, visti)
         valori_prima, valori_dopo = self._valori(prima), self._valori(dopo)
         if verso == "risposta" and valori_prima is not None:
             if valori_dopo is None or valori_dopo - valori_prima:
@@ -262,11 +290,24 @@ class _Confronto:
         if verso == "richiesta":
             for nome in sorted(servono_dopo - servono_prima):
                 rotture.append(f"{dove}: campo «{nome}» ora obbligatorio")
-        if "items" in prima:
+        if "items" in prima or "items" in dopo:
             rotture += self._schema(
-                prima["items"], dopo.get("items", {}), verso, f"{dove}[]", visti
+                prima.get("items", {}), dopo.get("items", {}), verso, f"{dove}[]", visti
             )
         return rotture
+
+    def _altri_campi(self, prima, dopo, verso, dove, visti) -> list[str]:
+        """`additionalProperties`: assente e `true` dicono la stessa cosa."""
+        a = prima.get("additionalProperties", True)
+        b = dopo.get("additionalProperties", True)
+        if a == b or (verso == "risposta" and b is False) or (verso == "richiesta" and b is True):
+            return []
+        if isinstance(a, dict) and isinstance(b, dict):
+            return self._schema(a, b, verso, f"{dove}{{}}", visti)
+        # Da chiuso ad aperto in una risposta sono solo campi in più.
+        if verso == "risposta" and a is False:
+            return []
+        return [f"{dove}: campi liberi trattati diversamente"]
 
     @staticmethod
     def _valori(schema):
@@ -297,13 +338,16 @@ def in_testo(contratto: dict) -> str:
 def main() -> int:
     nuovo = attuale()
     if FILE.exists():
-        rotte = rotture(json.loads(FILE.read_text()), nuovo)
+        vecchio = json.loads(FILE.read_text())
+        nuovo["x-rotture"] = vecchio.get("x-rotture", [])
+        rotte = rotture(vecchio, nuovo)
         if rotte:
             print("Le app già installate si romperebbero:")
             print("\n".join(f"  - {r}" for r in rotte))
             if "--rompi" not in sys.argv:
                 print("Aggiungi invece di togliere, oppure --rompi se nessuna versione ammessa lo usa.")
                 return 1
+            nuovo["x-rotture"] = [*nuovo["x-rotture"], *rotte]
     FILE.parent.mkdir(exist_ok=True)
     FILE.write_text(in_testo(nuovo))
     print(f"Scritto {FILE.relative_to(RADICE)}")

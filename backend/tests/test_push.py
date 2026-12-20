@@ -1,5 +1,6 @@
 """Notifiche ai telefoni dello staff: chi le riceve, cosa c'è scritto, e che
 un guasto di Expo o di un browser non fermi il resto."""
+import asyncio
 import base64
 import json
 from datetime import datetime, timedelta, timezone
@@ -10,14 +11,16 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from py_vapid import Vapid02
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from app.api.public.whatsapp import _trigger_message_push as TRIGGER_VERO
 from app.config import settings
+from app.models.chat import ChatMessage
 from app.models.sessione_app import SessioneApp
 from app.services import push
 from app.tasks import reminders
 from tests.conftest import ADMIN_PASSWORD, CLIENT_PASSWORD, COLLAB_PASSWORD, auth
-from tests.test_app import entra
+from tests.test_app import entra, iscrivi
 
 EXPO = "ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]"
 APPLE = "https://web.push.apple.com/QAbc-123"
@@ -71,12 +74,6 @@ def rete(monkeypatch):
     return r
 
 
-async def iscrivi(http, tokens, corpo=None):
-    r = await http.put("/api/app/push", headers=auth(tokens),
-                       json=corpo or {"canale": "expo", "indirizzo": EXPO})
-    assert r.status_code == 204, r.text
-
-
 @pytest.fixture
 async def telefono(client, admin_user):
     t = await entra(client, admin_user.email, ADMIN_PASSWORD)
@@ -120,6 +117,13 @@ class TestIscrizione:
     async def test_chiudere_la_sessione_zittisce_il_telefono(self, client, session_factory, telefono):
         await client.post("/api/app/auth/logout", headers=auth(telefono))
         assert await indirizzi(session_factory) == [None]
+
+    async def test_stesso_telefono_due_volte_insieme(
+        self, client, session_factory, admin_user, telefono
+    ):
+        altri = [await entra(client, admin_user.email, ADMIN_PASSWORD) for _ in range(4)]
+        await asyncio.gather(*(iscrivi(client, t) for t in altri))
+        assert [i for i in await indirizzi(session_factory) if i] == [EXPO]
 
     async def test_disiscriversi(self, client, session_factory, telefono):
         assert (await client.delete("/api/app/push", headers=auth(telefono))).status_code == 204
@@ -209,16 +213,31 @@ class TestGuasti:
         assert len(rete.richieste) == 2
         assert APPLE not in caplog.text and EXPO not in caplog.text
 
-    def test_un_errore_non_ferma_le_email(self, monkeypatch):
+    async def test_sessione_scaduta(self, db, telefono, rete):
+        s = (await db.execute(select(SessioneApp))).scalar_one()
+        s.scade_il = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await db.commit()
+        assert not await push.staff_iscritto(db)
+        await push.avvisa_staff(db, "messaggio", 1)
+        assert rete.richieste == []
+
+    async def test_non_segue_i_reindirizzamenti(self, client, db, admin_user, rete):
+        t = await entra(client, admin_user.email, ADMIN_PASSWORD, "web")
+        await iscrivi(client, t, WEB)
+        rete.risposte[APPLE] = httpx.Response(307, headers={"location": "http://postgres.railway.internal/"})
+        await push.avvisa_staff(db, "messaggio", 1)
+        assert [str(r.url) for r in rete.richieste] == [APPLE]
+
+    def test_un_errore_non_ferma_le_email(self, monkeypatch, rete):
         fatte = []
 
-        async def esplode(*_):
+        def esplode(*_):
             raise RuntimeError
 
         async def email(i, *_):
             fatte.append(i)
 
-        monkeypatch.setattr(reminders, "_async_push_staff", esplode)
+        monkeypatch.setattr(reminders.push_staff, "delay", esplode)
         monkeypatch.setattr(reminders, "_async_notify_new_booking", email)
         monkeypatch.setattr(reminders, "_async_notify_change_request", email)
         monkeypatch.setattr(reminders, "_async_notify_client_cancellation", email)
@@ -228,7 +247,74 @@ class TestGuasti:
         assert fatte == [1, 2, 3]
 
 
+class TestWorker:
+    """I compiti veri, come li esegue il worker: in un thread, col loro loop."""
+
+    async def test_dalla_coda_al_telefono_e_ritorno(
+        self, session_factory, telefono, rete, monkeypatch
+    ):
+        accodate = []
+        monkeypatch.setattr(reminders.controlla_ricevute_push, "apply_async",
+                            lambda **k: accodate.append(k))
+        await asyncio.to_thread(reminders.push_staff, "messaggio", 7)
+        assert json.loads(rete.richieste[0].content)[0]["to"] == EXPO
+        [compito] = accodate
+        assert compito["countdown"] == 15 * 60
+
+        rete.risposte[push.EXPO_RICEVUTE] = httpx.Response(200, json={"data": {
+            "r0": {"status": "error", "details": {"error": "DeviceNotRegistered"}}}})
+        # Da Redis gli argomenti tornano come JSON.
+        args = json.loads(json.dumps(compito["args"]))
+        await asyncio.to_thread(reminders.controlla_ricevute_push, *args)
+        assert await indirizzi(session_factory) == [None]
+
+    @pytest.mark.parametrize(("compito", "tipo"), [
+        (reminders.notify_new_booking, "prenotazione"),
+        (reminders.notify_change_request, "modifica"),
+        (reminders.notify_client_cancellation, "annullamento"),
+    ])
+    async def test_ogni_avviso_ha_il_suo_testo(self, engine, rete, monkeypatch, compito, tipo):
+        accodati = []
+        monkeypatch.setattr(reminders.push_staff, "delay", lambda *a: accodati.append(a))
+        await asyncio.to_thread(compito, 5)  # l'appuntamento non c'è: conta l'accodamento
+        assert accodati == [(tipo, 5)] and tipo in push.TESTI
+
+    def test_senza_chiavi_non_si_accoda(self, monkeypatch):
+        monkeypatch.setattr(settings, "EXPO_ACCESS_TOKEN", "")
+        monkeypatch.setattr(settings, "VAPID_PRIVATE_KEY", "")
+        monkeypatch.setattr(reminders.push_staff, "delay", lambda *a: pytest.fail("accodato"))
+        reminders._accoda_avviso("messaggio", 1)
+
+    def test_i_risultati_restano_spenti(self):
+        """Con Redis giù il canale dei risultati blocca `.delay()` per minuti."""
+        assert reminders.celery_app.conf.task_ignore_result is True
+
+
+class TestNienteIndirizziFuori:
+    @pytest.mark.parametrize("indirizzo", [
+        APPLE, EXPO, "https://fcm.googleapis.com/fcm/send/abc:SEGRETO",
+        "https://updates.push.services.mozilla.com/wpush/v2/SEGRETO",
+        "https://db5p.notify.windows.com/w/?token=SEGRETO",
+    ])
+    def test_log_e_sentry(self, indirizzo):
+        from app.logging_config import ripulisci_testo
+        from app.osservabilita import prepara_breadcrumb
+        parte = "QAbc-123" if indirizzo == APPLE else "aaaa" if indirizzo == EXPO else "SEGRETO"
+        assert parte not in ripulisci_testo(f"Key (push_indirizzo)=({indirizzo}) already exists.")
+        assert parte not in str(prepara_breadcrumb(
+            {"category": "httplib", "data": {"url": indirizzo, "method": "POST"}}))
+
+    def test_gli_errori_sql_non_riportano_i_valori(self):
+        from app.database import create_task_session_factory, engine
+        assert engine.sync_engine.hide_parameters
+        assert create_task_session_factory()[0].sync_engine.hide_parameters
+
+
 class TestWebhook:
+    @pytest.fixture
+    def trigger_vero(self):
+        return TRIGGER_VERO
+
     @pytest.fixture
     def avvisi(self, monkeypatch):
         import app.api.public.whatsapp as wa
@@ -246,6 +332,33 @@ class TestWebhook:
         await self._scrive(client)
         await self._scrive(client)  # Twilio ritenta lo stesso
         assert len(avvisi) == 1
+
+    async def test_coda_giu_twilio_ha_il_suo_200_e_il_messaggio_resta(
+        self, client, db, telefono, avvisi, monkeypatch
+    ):
+        import app.api.public.whatsapp as wa
+        salvati = []
+
+        def esplode(_):
+            raise ConnectionError
+
+        vera = wa._avvisa_staff
+
+        async def guarda(sessione, i):
+            # Già in tabella per chi guarda da fuori, prima dell'avviso.
+            salvati.append((await db.execute(select(func.count(ChatMessage.id)))).scalar_one())
+            await vera(sessione, i)
+
+        monkeypatch.setattr(wa, "_trigger_message_push", esplode)
+        monkeypatch.setattr(wa, "_avvisa_staff", guarda)
+        await self._scrive(client)
+        assert salvati == [1]
+
+    async def test_accoda_il_compito_giusto(self, monkeypatch, trigger_vero):
+        accodati = []
+        monkeypatch.setattr(reminders.push_staff, "delay", lambda *a: accodati.append(a))
+        trigger_vero(4)
+        assert accodati == [("messaggio", 4)] and "messaggio" in push.TESTI
 
     async def test_senza_telefoni_la_coda_non_si_tocca(self, client, avvisi):
         await self._scrive(client)

@@ -8,9 +8,12 @@ from datetime import datetime
 from typing import Annotated, List, Literal, Optional, Union
 from urllib.parse import urlsplit
 
+from fastapi import Path
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 Piattaforma = Literal["android", "ios", "web"]
+# La colonna è un intero a 32 bit: oltre, il database risponde con un errore.
+IdRiga = Annotated[int, Path(ge=1, le=2**31 - 1)]
 Versione = Annotated[str, Field(pattern=r"^\d{1,5}(\.\d{1,5}){0,2}$", max_length=20)]
 
 
@@ -30,6 +33,13 @@ class AccessoApp(BaseModel):
     piattaforma: Piattaforma
     dispositivo: Optional[str] = Field(default=None, max_length=100)
     versione: Optional[Versione] = None
+
+    @field_validator("dispositivo")
+    @classmethod
+    def _solo_testo(cls, valore: Optional[str]) -> Optional[str]:
+        # Il nome lo sceglie chi possiede il telefono. I caratteri di
+        # controllo non si vedono, e Postgres rifiuta lo zero.
+        return "".join(c for c in valore if c.isprintable()).strip() or None if valore else None
 
 
 class RinnovoApp(BaseModel):

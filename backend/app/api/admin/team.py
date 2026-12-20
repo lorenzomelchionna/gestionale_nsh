@@ -24,7 +24,7 @@ from app.models.user import User, UserRole
 from app.schemas.user import (
     PasswordChange, PasswordReset, UserCreate, UserUpdate, UserWithCollaborator,
 )
-from app.schemas.app import SessioneOut
+from app.schemas.app import IdRiga, SessioneOut
 from app.services import sessioni_app
 from app.utils.auth import hash_password, verify_password
 
@@ -159,6 +159,7 @@ async def update_member(
         # Le richieste le rifiuta già il controllo su `is_active`. Chiuderle
         # serve a non farle riaprire da sole il giorno che torna attivo.
         await sessioni_app.chiudi_tutte(db, user, "account_disattivato")
+        await db.commit()
     return await _decorate(db, user)
 
 
@@ -173,6 +174,9 @@ async def reset_password(
     user = await _load(db, user_id)
     user.password_hash = await hash_password(payload.new_password)
     await sessioni_app.chiudi_tutte(db, user, "password_cambiata")
+    # Prima di rispondere: il commit di `get_db` arriva dopo, e «fatto» deve
+    # voler dire che quel telefono è già fuori.
+    await db.commit()
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
@@ -199,11 +203,12 @@ async def change_own_password(
     await sessioni_app.chiudi_tutte(
         db, current_user, "password_cambiata", tranne=questa.id if questa else None
     )
+    await db.commit()
 
 
 @router.get("/{user_id}/app-sessions", response_model=List[SessioneOut])
 async def list_app_sessions(
-    user_id: int,
+    user_id: IdRiga,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
 ):
@@ -213,8 +218,8 @@ async def list_app_sessions(
 
 @router.delete("/{user_id}/app-sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def close_app_session(
-    user_id: int,
-    session_id: int,
+    user_id: IdRiga,
+    session_id: IdRiga,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
 ):
@@ -223,3 +228,4 @@ async def close_app_session(
         db, await _load(db, user_id), session_id, "chiusa_da_admin"
     ):
         raise HTTPException(status_code=404, detail="Sessione non trovata")
+    await db.commit()

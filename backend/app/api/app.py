@@ -2,13 +2,17 @@
 
 Per il lavoro vero (agenda, richieste, chat) l'app usa le stesse rotte del
 sito. Qui c'è solo quello che un telefono ha in più di un browser.
+
+**Chi scrive fa `commit` da sé, prima di rispondere.** Quello di `get_db`
+arriva dopo che la risposta è partita: l'app potrebbe usare un token la cui
+riga non c'è ancora, e un «scollegato» potrebbe non essere vero.
 """
 from datetime import datetime, timezone
 from typing import Annotated, List, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import token_rifiutato
@@ -21,7 +25,7 @@ from app.models.sessione_app import SessioneApp
 from app.models.user import User
 from app.rate_limit import limiter
 from app.schemas.app import (
-    AccessoApp, ChiSono, Iscrizione, IscrizioneWeb, RinnovoApp, SessioneMia,
+    AccessoApp, ChiSono, IdRiga, Iscrizione, IscrizioneWeb, RinnovoApp, SessioneMia,
     StatoApp, TokenApp, Versione,
 )
 from app.services import sessioni_app
@@ -81,14 +85,21 @@ async def app_login(request: Request, payload: AccessoApp, db: Db):
     persona = await riconosci(db, payload.email, payload.password)
     if isinstance(persona, JSONResponse):
         return persona
-    sessione, access, refresh = await sessioni_app.apri(
+    aperta = await sessioni_app.apri(
         db, persona, piattaforma=payload.piattaforma,
         dispositivo=payload.dispositivo, versione=payload.versione,
     )
-    return TokenApp(
+    if aperta is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Credenziali non valide"
+        )
+    sessione, access, refresh = aperta
+    risposta = TokenApp(
         access_token=access, refresh_token=refresh, scade_il=sessione.scade_il,
         persona=await _chi_sono(db, persona),
     )
+    await db.commit()
+    return risposta
 
 
 @router.post("/auth/refresh", response_model=TokenApp)
@@ -102,15 +113,18 @@ async def app_refresh(request: Request, payload: RinnovoApp, db: Db):
         token_rifiutato(motivo="refresh_app_non_valido")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessione chiusa")
     sessione, persona, access, refresh = esito
-    return TokenApp(
+    risposta = TokenApp(
         access_token=access, refresh_token=refresh, scade_il=sessione.scade_il,
         persona=await _chi_sono(db, persona),
     )
+    await db.commit()
+    return risposta
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def app_logout(persona: Persona, db: Db):
     await sessioni_app.chiudi_una(db, persona, sessione_corrente.get().id, "uscita")
+    await db.commit()
 
 
 @router.get("/me", response_model=ChiSono)
@@ -131,9 +145,10 @@ async def my_sessions(persona: Persona, db: Db):
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def close_my_session(session_id: int, persona: Persona, db: Db):
+async def close_my_session(session_id: IdRiga, persona: Persona, db: Db):
     if not await sessioni_app.chiudi_una(db, persona, session_id, "chiusa_da_lontano"):
         raise HTTPException(status_code=404, detail="Sessione non trovata")
+    await db.commit()
 
 
 @router.put("/push", status_code=status.HTTP_204_NO_CONTENT)
@@ -141,6 +156,9 @@ async def subscribe_push(payload: Iscrizione, persona: Persona, db: Db):
     """Le notifiche di questo telefono. Si richiama a ogni apertura: il
     servizio push cambia indirizzo quando vuole, senza avvisare noi."""
     sessione = sessione_corrente.get()
+    # Uno alla volta per indirizzo: due iscrizioni insieme dello stesso
+    # telefono urterebbero contro il vincolo di unicità.
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(payload.indirizzo))))
     # Chi esce e rientra ha una sessione nuova sullo stesso telefono:
     # l'indirizzo passa a lei, o gli avvisi arriverebbero doppi (o a nome di
     # chi c'era prima).
@@ -155,10 +173,10 @@ async def subscribe_push(payload: Iscrizione, persona: Persona, db: Db):
         payload.chiavi.model_dump() if isinstance(payload, IscrizioneWeb) else None
     )
     sessione.push_iscritto_il = datetime.now(timezone.utc)
-    await db.flush()
+    await db.commit()
 
 
 @router.delete("/push", status_code=status.HTTP_204_NO_CONTENT)
 async def unsubscribe_push(persona: Persona, db: Db):
     sessioni_app.togli_push(sessione_corrente.get())
-    await db.flush()
+    await db.commit()

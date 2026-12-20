@@ -69,9 +69,12 @@ celery_app.conf.update(
     # troppo tardi per essere utile: alla cassa c'è qualcuno che aspetta.
     #
     # `task_publish_retry=False` fa fallire subito la pubblicazione, e i due
-    # timeout limitano la connessione TCP. Insieme trasformano un'attesa
-    # indefinita in un paio di secondi.
+    # timeout limitano la connessione TCP. `task_ignore_result` toglie il
+    # terzo: senza, ogni `.delay()` apre anche il canale dei risultati, che
+    # ritenta per conto suo (misurato con Redis giù: da 19 secondi a oltre
+    # tre minuti, contro sei). I risultati non li legge nessuno.
     task_publish_retry=False,
+    task_ignore_result=True,
     broker_transport_options={
         "socket_connect_timeout": 2,
         "socket_timeout": 2,

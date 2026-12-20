@@ -7,15 +7,18 @@ Due token, come sul sito, ma solo quello corto è firmato:
   viene controllato in tabella a ogni richiesta: chiudere la sessione ha
   effetto subito, non alla scadenza. I token del sito non hanno `sid` e
   continuano come prima.
-- **refresh**: `<id riga>.<32 byte casuali>`. Non è un JWT, quindi non si può
-  scambiare sulle rotte di rinnovo del sito, e in tabella c'è solo l'impronta.
+- **refresh**: `<id riga>.<giro>.<32 byte casuali>.<firma>`. Non è un JWT,
+  quindi non si può scambiare sulle rotte di rinnovo del sito, e in tabella c'è
+  solo l'impronta. A farlo valere è l'impronta; la firma serve a riconoscere un
+  token **nostro ma vecchio** da uno inventato.
 
 **Il rinnovo cambia il refresh ogni volta**, e con un telefono ha un problema:
 la risposta può perdersi per strada (galleria, ascensore). L'app ritenterebbe
 col token vecchio e resterebbe fuori per colpa della rete. Perciò il vecchio
 resta buono finché non arriva una richiesta fatta col token nuovo, che è la
-prova che la risposta è arrivata. Dopo, il vecchio è bruciato: se ricompare
-ce l'ha in mano qualcun altro, e la sessione si chiude.
+prova che la risposta è arrivata. Dopo, il vecchio è bruciato: se ricompare —
+quello o uno qualsiasi dei precedenti — due persone hanno in mano la stessa
+sessione, non si sa quale sia quella giusta, e si chiude.
 
 All'app restano due obblighi: un rinnovo alla volta, e salvare i token nuovi
 **prima** di usarli.
@@ -23,6 +26,7 @@ All'app restano due obblighi: un rinnovo alla volta, e salvare i token nuovi
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Union
@@ -31,6 +35,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import evento
+from app.config import settings
 from app.models.client import ClientAccount
 from app.models.sessione_app import SessioneApp
 from app.models.user import User
@@ -61,6 +66,17 @@ Soggetto = Union[User, ClientAccount]
 
 def _impronta(segreto: str) -> str:
     return hashlib.sha256(segreto.encode()).hexdigest()
+
+
+def _firma(corpo: str) -> str:
+    return hmac.new(
+        settings.SECRET_KEY.encode(), f"refresh-app:{corpo}".encode(), hashlib.sha256
+    ).hexdigest()[:32]
+
+
+def _refresh(sessione: SessioneApp, segreto: str) -> str:
+    corpo = f"{sessione.id}.{sessione.giro}.{segreto}"
+    return f"{corpo}.{_firma(corpo)}"
 
 
 def _adesso() -> datetime:
@@ -94,8 +110,23 @@ async def apri(
     piattaforma: str,
     dispositivo: Optional[str] = None,
     versione: Optional[str] = None,
-) -> tuple[SessioneApp, str, str]:
-    """Una sessione nuova. Restituisce (riga, access, refresh)."""
+) -> Optional[tuple[SessioneApp, str, str]]:
+    """Una sessione nuova: (riga, access, refresh).
+
+    `None` se nel frattempo la password è cambiata. Il controllo della
+    password e questa riga non sono lo stesso istante: un accesso fatto con
+    quella vecchia, finito subito dopo il cambio, lascerebbe dentro proprio
+    chi si voleva fuori. Bloccando la riga della persona, o si arriva prima
+    (e la chiusura vede questa sessione) o dopo (e l'hash è un altro).
+    """
+    tabella = type(soggetto)
+    adesso_in_tabella = (await db.execute(
+        select(tabella.password_hash, tabella.is_active)
+        .where(tabella.id == soggetto.id).with_for_update(key_share=True)
+    )).first()
+    if adesso_in_tabella is None or tuple(adesso_in_tabella) != (soggetto.password_hash, True):
+        return None
+
     aperte = (await db.execute(
         select(SessioneApp).where(_di(soggetto), _aperta())
         .order_by(SessioneApp.ultimo_uso.desc(), SessioneApp.id.desc())
@@ -121,19 +152,19 @@ async def apri(
     db.add(sessione)
     await db.flush()
     evento(SESSIONE_APERTA, id_sessione=sessione.id, piattaforma=piattaforma)
-    return sessione, _access(sessione, soggetto), f"{sessione.id}.{segreto}"
+    return sessione, _access(sessione, soggetto), _refresh(sessione, segreto)
 
 
 async def rinnova(
     db: AsyncSession, refresh: str, *, versione: Optional[str] = None
 ) -> Optional[tuple[SessioneApp, Soggetto, str, str]]:
     """Token nuovi al posto di questo refresh, o `None` se non vale."""
-    identificativo, _, segreto = refresh.partition(".")
-    # `isascii` perché `isdigit` accetta anche cifre che `int` non converte
-    # («²»), e il limite perché l'id è un intero a 32 bit.
-    if not (segreto and identificativo.isascii() and identificativo.isdigit()
-            and len(identificativo) <= 9):
+    # `[0-9]` e non `\d`, che accetta cifre che non lo sono per `int`; al più
+    # nove, perché l'id è un intero a 32 bit.
+    parti = re.fullmatch(r"(([0-9]{1,9})\.[0-9]{1,9}\.([A-Za-z0-9_-]{43}))\.([0-9a-f]{32})", refresh)
+    if parti is None:
         return None
+    corpo, identificativo, segreto, firma = parti.groups()
 
     # `FOR UPDATE`: due rinnovi insieme leggerebbero la stessa riga e uno dei
     # due telefoni resterebbe con un token che non esiste più.
@@ -144,23 +175,21 @@ async def rinnova(
         return None
 
     impronta = _impronta(segreto)
-    if hmac.compare_digest(impronta, sessione.refresh_hash):
-        precedente = impronta
-    elif sessione.refresh_precedente_hash and hmac.compare_digest(
-        impronta, sessione.refresh_precedente_hash
-    ):
-        if not sessione.precedente_valido:
+    attuale = hmac.compare_digest(impronta, sessione.refresh_hash)
+    # La risposta di prima si è persa: si riparte dallo stesso token.
+    risposta_persa = sessione.precedente_valido and hmac.compare_digest(
+        impronta, sessione.refresh_precedente_hash or ""
+    )
+    if not (attuale or risposta_persa):
+        # Un token inventato non chiude niente: l'id è un numero in fila, e
+        # basterebbe mandarne a caso per buttare fuori gli altri. La firma
+        # dice che questo invece l'avevamo dato noi.
+        if hmac.compare_digest(firma, _firma(corpo)):
             evento(REFRESH_RIUSATO, logging.WARNING, id_sessione=sessione.id)
             chiudi(sessione, "refresh_riusato")
             # Commit qui: chi chiama risponde 401 con un'eccezione, e
             # `get_db` annullerebbe la chiusura.
             await db.commit()
-            return None
-        # La risposta di prima si è persa: si riparte dallo stesso token.
-        precedente = impronta
-    else:
-        # Non si chiude niente: l'id è un numero in fila, e basterebbe
-        # mandarne uno a caso per buttare fuori gli altri.
         return None
 
     if sessione.user_id is not None:
@@ -172,7 +201,7 @@ async def rinnova(
 
     nuovo = secrets.token_urlsafe(32)
     adesso = _adesso()
-    sessione.refresh_precedente_hash = precedente
+    sessione.refresh_precedente_hash = impronta
     sessione.precedente_valido = True
     sessione.refresh_hash = _impronta(nuovo)
     sessione.giro += 1
@@ -181,7 +210,7 @@ async def rinnova(
     if versione:
         sessione.versione_app = versione
     await db.flush()
-    return sessione, soggetto, _access(sessione, soggetto), f"{sessione.id}.{nuovo}"
+    return sessione, soggetto, _access(sessione, soggetto), _refresh(sessione, nuovo)
 
 
 async def verifica(db: AsyncSession, payload: dict, soggetto: Soggetto) -> Optional[SessioneApp]:

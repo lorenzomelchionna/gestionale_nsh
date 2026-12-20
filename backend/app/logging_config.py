@@ -140,6 +140,15 @@ _TELEFONO = re.compile(
 _COPPIA_SEGRETA = re.compile(r"(?i)\b(password|token|secret|codice|code|otp)(\s*[=:]\s*)(?!%)[^\s&,;]+")
 
 
+# Dove arrivano le notifiche di un telefono. Chi li conosce può scrivergli, e
+# nel web push il segreto è il percorso: resta solo il nome del servizio.
+_EXPO = re.compile(r"\bExpo(?:nent)?PushToken\[[^\]]*\]?")
+_WEB_PUSH = re.compile(
+    r"(https://(?:[\w-]+\.)*(?:push\.apple\.com|fcm\.googleapis\.com"
+    r"|push\.services\.mozilla\.com|notify\.windows\.com))/[^\s'\"),]*"
+)
+
+
 def ripulisci_testo(testo: str) -> str:
     """Un testo senza segreti e con email e telefoni mascherati.
 
@@ -148,6 +157,8 @@ def ripulisci_testo(testo: str) -> str:
     """
     testo = _JWT.sub(SOSTITUTO, testo)
     testo = _BEARER.sub(SOSTITUTO, testo)
+    testo = _EXPO.sub(SOSTITUTO, testo)
+    testo = _WEB_PUSH.sub(lambda m: f"{m.group(1)}/{SOSTITUTO}", testo)
     testo = _COPPIA_SEGRETA.sub(lambda m: f"{m.group(1)}{m.group(2)}{SOSTITUTO}", testo)
     testo = _EMAIL.sub(lambda m: maschera_email(m.group(0)), testo)
     return _TELEFONO.sub(lambda m: m.group(0) if m.group("id") else maschera_telefono(m.group(0)), testo)

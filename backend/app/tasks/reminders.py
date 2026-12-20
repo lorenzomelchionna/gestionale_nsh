@@ -199,20 +199,27 @@ ATTESA_RICEVUTE = 15 * 60
 @celery_app.task(name="app.tasks.reminders.push_staff")
 def push_staff(tipo: str, id_oggetto: int):
     """Un avviso a tutti i telefoni dello staff (vedi `services/push.py`)."""
-    _avvisa_telefoni(tipo, id_oggetto)
+    ricevute = _run_async(_async_push_staff(tipo, id_oggetto))
+    if ricevute:
+        controlla_ricevute_push.apply_async(
+            args=[ricevute, datetime.now(timezone.utc).isoformat()],
+            countdown=ATTESA_RICEVUTE,
+        )
 
 
-def _avvisa_telefoni(tipo: str, id_oggetto: int) -> None:
-    """Non solleva mai: sta davanti alle email, che devono partire comunque."""
+def _accoda_avviso(tipo: str, id_oggetto: int) -> None:
+    """L'avviso ai telefoni, in un compito a parte.
+
+    Non solleva mai e non aspetta nessuno: chi lo chiama deve ancora mandare
+    l'email, e un Expo lento non la deve ritardare.
+    """
+    from app.services import push
+
     try:
-        ricevute = _run_async(_async_push_staff(tipo, id_oggetto))
-        if ricevute:
-            controlla_ricevute_push.apply_async(
-                args=[ricevute, datetime.now(timezone.utc).isoformat()],
-                countdown=ATTESA_RICEVUTE,
-            )
+        if push.expo_acceso() or push.web_acceso():
+            push_staff.delay(tipo, id_oggetto)
     except Exception:
-        log.exception("notifica ai telefoni non inviata", extra={"tipo": tipo})
+        log.exception("notifica ai telefoni non accodata", extra={"tipo": tipo})
 
 
 async def _async_push_staff(tipo: str, id_oggetto: int) -> dict[str, int]:
@@ -250,7 +257,7 @@ async def _async_controlla_ricevute(ricevute: dict[str, int], inviate_il: dateti
 @celery_app.task(name="app.tasks.reminders.notify_new_booking")
 def notify_new_booking(appointment_id: int):
     """Notify salon staff of a new online booking."""
-    _avvisa_telefoni("prenotazione", appointment_id)
+    _accoda_avviso("prenotazione", appointment_id)
     _run_async(_async_notify_new_booking(appointment_id))
 
 
@@ -290,7 +297,7 @@ async def _async_notify_new_booking(appointment_id: int):
 @celery_app.task(name="app.tasks.reminders.notify_change_request")
 def notify_change_request(appointment_id: int):
     """Avvisa lo staff di una richiesta di modifica dal portale."""
-    _avvisa_telefoni("modifica", appointment_id)
+    _accoda_avviso("modifica", appointment_id)
     _run_async(_async_notify_change_request(appointment_id))
 
 
@@ -327,7 +334,7 @@ async def _async_notify_change_request(appointment_id: int):
 @celery_app.task(name="app.tasks.reminders.notify_client_cancellation")
 def notify_client_cancellation(appointment_id: int, tipo: str = "confermato"):
     """Avvisa lo staff che la cliente ha annullato o ritirato dal portale."""
-    _avvisa_telefoni("annullamento", appointment_id)
+    _accoda_avviso("annullamento", appointment_id)
     _run_async(_async_notify_client_cancellation(appointment_id, tipo))
 
 

@@ -13,6 +13,7 @@ from scripts.contratto_app import FILE, attuale, in_testo, rotture
 
 BASE = {
     "paths": {"/x": {"post": {
+        "x-permesso": "staff",
         "parameters": [{"in": "query", "name": "q", "required": False,
                         "schema": {"type": "string", "maxLength": 10}}],
         "requestBody": {"required": True, "content": {"application/json": {
@@ -22,10 +23,12 @@ BASE = {
     }}},
     "components": {"schemas": {
         "In": {"type": "object", "required": ["a"], "properties": {
-            "a": {"type": "string"}, "b": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}},
+            "a": {"type": "string"}, "b": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+            "lista": {"type": "array"}}},
         "Out": {"type": "object", "required": ["id", "stato"], "properties": {
             "id": {"type": "integer"},
             "stato": {"type": "string", "enum": ["x", "y"]},
+            "mappa": {"type": "object", "additionalProperties": {"type": "integer"}},
             "nota": {"anyOf": [{"type": "string"}, {"type": "null"}]},
             "figli": {"type": "array", "items": {"$ref": "#/components/schemas/Out"}}}},
     }},
@@ -40,8 +43,9 @@ def con(modifica) -> list[str]:
 
 
 def test_il_file_e_aggiornato():
-    nuovo = attuale()
-    assert rotture(json.loads(FILE.read_text()), nuovo) == []
+    nuovo, scritto = attuale(), json.loads(FILE.read_text())
+    assert rotture({**scritto, "x-rotture": []}, nuovo) == []
+    nuovo["x-rotture"] = scritto["x-rotture"]
     assert FILE.read_text() == in_testo(nuovo), "lancia: python scripts/contratto_app.py"
 
 
@@ -56,6 +60,8 @@ COMPATIBILI = {
     "nota sempre presente": lambda d, op, i, o: o["properties"].update(nota={"type": "string"}),
     "parametro facoltativo nuovo": lambda d, op, i, o: op["parameters"].append(
         {"in": "query", "name": "z", "schema": {"type": "string"}}),
+    "permesso più largo": lambda d, op, i, o: op.update({"x-permesso": "public"}),
+    "mappa chiusa nella risposta": lambda d, op, i, o: o.update(additionalProperties=False),
     "limite più largo": lambda d, op, i, o: op["parameters"][0]["schema"].update(maxLength=20),
 }
 INCOMPATIBILI = {
@@ -74,6 +80,14 @@ INCOMPATIBILI = {
     "parametro tolto": lambda d, op, i, o: op["parameters"].clear(),
     "parametro obbligatorio": lambda d, op, i, o: op["parameters"][0].update(required=True),
     "limite più stretto": lambda d, op, i, o: op["parameters"][0]["schema"].update(maxLength=5),
+    "valore predefinito di un parametro": lambda d, op, i, o: op["parameters"][0]["schema"].update(default="z"),
+    "da staff ad admin": lambda d, op, i, o: op.update({"x-permesso": "admin"}),
+    "richiesta: campi liberi rifiutati": lambda d, op, i, o: i.update(additionalProperties=False),
+    "mappa con valori diversi": lambda d, op, i, o: o["properties"].update(
+        mappa={"type": "object", "additionalProperties": {"type": "string"}}),
+    "parola che il confronto non conosce": lambda d, op, i, o: i["properties"]["a"].update(multipleOf=5),
+    "elementi ora di un tipo": lambda d, op, i, o: i["properties"].update(
+        lista={"type": "array", "items": {"type": "string"}}),
     "stato di risposta cambiato": lambda d, op, i, o: op["responses"].update(
         {"201": op["responses"].pop("200")}),
 }

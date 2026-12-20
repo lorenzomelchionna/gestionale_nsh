@@ -3,12 +3,17 @@
 La parte che conta è che una sessione chiusa resti fuori **subito**, e che i
 token dell'app non aprano niente che quelli del sito non aprirebbero.
 """
+import asyncio
 from datetime import datetime, timedelta, timezone
 
+import asyncpg
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.config import Settings, settings
+from app.database import get_db
+from app.main import app
+from app.models.client import Client
 from app.models.sessione_app import SessioneApp
 from app.models.user import User
 from app.services import sessioni_app
@@ -26,6 +31,12 @@ async def entra(http, email, password, piattaforma="android", **altro) -> dict:
     })
     assert r.status_code == 200, r.text
     return r.json()
+
+
+async def iscrivi(http, tokens, corpo=None):
+    r = await http.put("/api/app/push", headers=auth(tokens), json=corpo or {
+        "canale": "expo", "indirizzo": "ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]"})
+    assert r.status_code == 204, r.text
 
 
 async def rinnova(http, tokens):
@@ -84,7 +95,7 @@ class TestAccesso:
 
     async def test_il_refresh_non_e_in_tabella(self, client, session_factory, admin_app):
         s = await riga(session_factory)
-        assert admin_app["refresh_token"].split(".")[1] not in str(vars(s))
+        assert admin_app["refresh_token"].split(".")[2] not in str(vars(s))
 
     @pytest.mark.parametrize(("piattaforma", "giorni"), [("android", 90), ("web", 30)])
     async def test_durata(self, client, session_factory, admin_user, piattaforma, giorni):
@@ -100,6 +111,11 @@ class TestAccesso:
         stati = [(await client.get("/api/app/me", headers=auth(t))).status_code
                  for t in (prima, seconda, terza)]
         assert stati == [401, 200, 200]
+
+
+    async def test_nome_del_telefono_ripulito(self, client, session_factory, admin_user):
+        await entra(client, admin_user.email, ADMIN_PASSWORD, dispositivo="iPhone\x00 di\n Anna")
+        assert (await riga(session_factory)).dispositivo == "iPhone di Anna"
 
 
 class TestRinnovo:
@@ -132,9 +148,48 @@ class TestRinnovo:
         assert (await client.get("/api/app/me", headers=auth(nuovi))).status_code == 401
         assert (await riga(session_factory)).motivo_chiusura == "refresh_riusato"
 
+    async def test_ladro_che_rinnova_due_volte(self, client, session_factory, admin_app):
+        """Il telefono vero torna con un token vecchio di due giri: deve
+        cadere anche chi sta usando la sessione, non solo lui."""
+        ladro = admin_app
+        for _ in range(2):
+            ladro = (await rinnova(client, ladro)).json()
+            assert (await client.get("/api/app/me", headers=auth(ladro))).status_code == 200
+        assert (await rinnova(client, admin_app)).status_code == 401
+        assert (await client.get("/api/app/me", headers=auth(ladro))).status_code == 401
+        assert (await rinnova(client, ladro)).status_code == 401
+        assert (await riga(session_factory)).motivo_chiusura == "refresh_riusato"
+
+    async def test_risposta_persa_ma_access_vecchio_ancora_in_uso(self, client, admin_app):
+        """L'access di prima vale ancora mezz'ora: usarlo non dimostra che la
+        risposta sia arrivata, quindi non deve bruciare il refresh vecchio."""
+        assert (await rinnova(client, admin_app)).status_code == 200
+        assert (await client.get("/api/app/me", headers=auth(admin_app))).status_code == 200
+        assert (await rinnova(client, admin_app)).status_code == 200
+
+    async def test_rinnovi_insieme_aspettano_il_turno(self, client, session_factory, admin_app):
+        async with session_factory() as s:
+            await s.execute(select(SessioneApp).with_for_update())
+            in_attesa = asyncio.create_task(rinnova(client, admin_app))
+            fatti, _ = await asyncio.wait([in_attesa], timeout=0.5)
+            assert not fatti
+            # Mentre aspetta, la sessione si chiude: deve accorgersene.
+            await s.execute(update(SessioneApp).values(chiusa_il=datetime.now(timezone.utc)))
+            await s.commit()
+        assert (await in_attesa).status_code == 401
+
+    async def test_persona_disattivata(self, client, db, admin_user, admin_app):
+        # Direttamente in tabella: dal gestionale si chiuderebbero le sessioni.
+        admin_user.is_active = False
+        await db.commit()
+        assert (await rinnova(client, admin_app)).status_code == 401
+
     async def test_un_segreto_a_caso_non_chiude_la_sessione(self, client, admin_app):
-        id_ = admin_app["refresh_token"].split(".")[0]
-        for finto in (f"{id_}.inventato", "999.x", "²." + "x", "abc", ".", f"{id_}.", "9" * 30 + ".x"):
+        id_, giro, segreto, firma = admin_app["refresh_token"].split(".")
+        altro = "A" * 43
+        for finto in (f"{id_}.{giro}.{altro}.{firma}", f"{id_}.9.{altro}.{'0' * 32}",
+                      f"{id_}.{giro}.{altro}.{'0' * 32}", f"²{id_}.{giro}.{segreto}.{firma}",
+                      f"{'9' * 30}.1.{segreto}.{firma}", "abc", "...", ""):
             assert (await client.post(REFRESH, json={"refresh_token": finto})).status_code == 401
         assert (await client.get("/api/app/me", headers=auth(admin_app))).status_code == 200
 
@@ -229,6 +284,60 @@ class TestChiusura:
         assert r.status_code == 200
         assert (await client.get("/api/app/me", headers=auth(cliente_app))).status_code == 401
 
+    async def test_reset_della_cliente_dal_gestionale(
+        self, client, db, client_account, cliente_app, admin_tokens
+    ):
+        scheda = (await db.execute(
+            select(Client.id).where(Client.account_id == client_account.id))).scalar_one()
+        r = await client.post(f"/api/admin/clients/{scheda}/reset-password",
+                              headers=auth(admin_tokens), json={"new_password": "password-nuova-cliente"})
+        assert r.status_code < 300, r.text
+        assert (await client.get("/api/app/me", headers=auth(cliente_app))).status_code == 401
+
+    async def test_script_della_password(self, client, admin_user, admin_app, engine):
+        """È la procedura di CLAUDE.md dopo un furto: deve buttare fuori."""
+        from scripts.set_admin_password import aggiorna
+        await iscrivi(client, admin_app)
+        conn = await asyncpg.connect(
+            settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://"))
+        try:
+            assert await aggiorna(conn, "nessuno@nsh-test.it", "x") == (None, 0)
+            riga_, chiuse = await aggiorna(conn, admin_user.email, "hash-nuovo")
+            resta = await conn.fetchval("SELECT push_indirizzo FROM sessioni_app")
+        finally:
+            await conn.close()
+        assert (riga_["id"], chiuse, resta) == (admin_user.id, 1, None)
+        assert (await client.get("/api/app/me", headers=auth(admin_app))).status_code == 401
+
+    async def test_accesso_a_cavallo_del_cambio_password(self, db, session_factory, admin_user):
+        """Password vecchia verificata un attimo prima del cambio, sessione
+        creata un attimo dopo: non deve nascere."""
+        async with session_factory() as s:
+            persona = await s.get(User, admin_user.id)
+            admin_user.password_hash = "un altro"
+            await db.commit()
+            assert await sessioni_app.apri(s, persona, piattaforma="android") is None
+
+    async def test_sessione_di_un_altra_persona(self, db, admin_user, collaborator_user):
+        sessione, *_ = await sessioni_app.apri(db, admin_user, piattaforma="android")
+        await db.commit()
+        corpo = {"sid": sessione.id, "giro": 1}
+        assert await sessioni_app.verifica(db, corpo, collaborator_user) is None
+        assert await sessioni_app.verifica(db, corpo, admin_user) is not None
+
+    @pytest.mark.parametrize("id_", ["0", "-1", "99999999999"])
+    async def test_id_impossibile(self, client, admin_app, id_):
+        r = await client.delete(f"/api/app/sessions/{id_}", headers=auth(admin_app))
+        assert r.status_code == 422
+
+    async def test_pulizia_notturna_nel_worker(self, db, admin_user):
+        from app.tasks.reminders import pulisci_sessioni_app
+        sessione, *_ = await sessioni_app.apri(db, admin_user, piattaforma="android")
+        sessione.chiusa_il = datetime.now(timezone.utc) - timedelta(days=31)
+        await db.commit()
+        await asyncio.to_thread(pulisci_sessioni_app)
+        assert (await db.execute(select(SessioneApp.id))).first() is None
+
     async def test_pulizia(self, db, session_factory, client, admin_user):
         for _ in range(3):
             await entra(client, admin_user.email, ADMIN_PASSWORD)
@@ -241,6 +350,48 @@ class TestChiusura:
         await db.commit()
         rimaste = (await db.execute(select(SessioneApp.id).order_by(SessioneApp.id))).scalars().all()
         assert rimaste == [b.id, c.id]
+
+
+class TestScrittoPrimaDiRispondere:
+    """Il commit di `get_db` arriva a risposta partita. Qui è tolto: quello
+    che resta in tabella è solo ciò che la rotta ha scritto da sé."""
+
+    @pytest.fixture
+    def senza_commit_finale(self, client, session_factory):
+        async def solo_rollback():
+            async with session_factory() as s:
+                yield s
+                await s.rollback()
+        prima = app.dependency_overrides[get_db]
+        app.dependency_overrides[get_db] = solo_rollback
+        yield
+        app.dependency_overrides[get_db] = prima
+
+    async def test_accesso_rinnovo_uscita(self, client, admin_user, senza_commit_finale):
+        t = await entra(client, admin_user.email, ADMIN_PASSWORD)
+        assert (await client.get("/api/app/me", headers=auth(t))).status_code == 200
+        t = (await rinnova(client, t)).json()
+        altro = await entra(client, admin_user.email, ADMIN_PASSWORD)
+        assert (await rinnova(client, t)).status_code == 200
+        elenco = (await client.get("/api/app/sessions", headers=auth(altro))).json()
+        [vecchia] = [s for s in elenco if not s["questa"]]
+        await client.delete(f"/api/app/sessions/{vecchia['id']}", headers=auth(altro))
+        assert (await client.get("/api/app/me", headers=auth(t))).status_code == 401
+        await client.post("/api/app/auth/logout", headers=auth(altro))
+        assert (await client.get("/api/app/me", headers=auth(altro))).status_code == 401
+
+    async def test_dall_admin(
+        self, client, collaborator_user, admin_tokens, senza_commit_finale
+    ):
+        base = f"/api/admin/team/{collaborator_user.id}"
+        t = await entra(client, collaborator_user.email, COLLAB_PASSWORD)
+        [s] = (await client.get(f"{base}/app-sessions", headers=auth(admin_tokens))).json()
+        await client.delete(f"{base}/app-sessions/{s['id']}", headers=auth(admin_tokens))
+        assert (await client.get("/api/app/me", headers=auth(t))).status_code == 401
+        t = await entra(client, collaborator_user.email, COLLAB_PASSWORD)
+        await client.post(f"{base}/reset-password", headers=auth(admin_tokens),
+                          json={"new_password": "altra-password-lunga"})
+        assert (await client.get("/api/app/me", headers=auth(t))).status_code == 401
 
 
 class TestConfineColSito:

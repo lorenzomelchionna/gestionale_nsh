@@ -227,5 +227,5 @@ async def close_app_session(
     if not await sessioni_app.chiudi_una(
         db, await _load(db, user_id), session_id, "chiusa_da_admin"
     ):
-        raise HTTPException(status_code=404, detail="Sessione non trovata")
+        raise HTTPException(status_code=404, detail="Questo telefono è già stato scollegato.")
     await db.commit()

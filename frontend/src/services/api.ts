@@ -535,7 +535,7 @@ export const setConversationArchived = (id: number, archived: boolean) =>
 
 // ── Team (accessi staff) ──────────────────────────────────────────
 
-import type { TeamMember, UserRole } from '@/types'
+import type { AppSession, TeamMember, UserRole } from '@/types'
 
 export const getTeam = () =>
   api.get<TeamMember[]>('/admin/team').then(r => r.data)
@@ -552,6 +552,13 @@ export const resetTeamPassword = (id: number, new_password: string) =>
 
 export const changeOwnPassword = (current_password: string, new_password: string) =>
   api.post('/admin/team/me/password', { current_password, new_password }).then(r => r.data)
+
+/** I telefoni con l'app collegata all'account di questa persona. */
+export const getAppSessions = (userId: number) =>
+  api.get<AppSession[]>(`/admin/team/${userId}/app-sessions`).then(r => r.data)
+
+export const closeAppSession = (userId: number, sessionId: number) =>
+  api.delete(`/admin/team/${userId}/app-sessions/${sessionId}`).then(r => r.data)
 
 // ── Gift card ─────────────────────────────────────────────────────
 

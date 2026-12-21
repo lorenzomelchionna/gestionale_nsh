@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
-import { Plus, KeyRound, Users, AlertTriangle, Check } from 'lucide-react'
+import { it } from 'date-fns/locale'
+import { Plus, KeyRound, Users, AlertTriangle, Check, Smartphone } from 'lucide-react'
 import {
   getTeam, createTeamMember, updateTeamMember, resetTeamPassword, changeOwnPassword,
-  getCollaborators,
+  getCollaborators, getAppSessions, closeAppSession,
 } from '@/services/api'
-import type { TeamMember } from '@/types'
+import type { AppSession, TeamMember } from '@/types'
 import { useAuthStore } from '@/store/authStore'
 import Sheet from '@/components/ui/Sheet'
 import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
@@ -20,6 +21,7 @@ export default function TeamPage() {
   const me = useAuthStore(s => s.user)
   const [showCreate, setShowCreate] = useState(false)
   const [resetting, setResetting] = useState<TeamMember | null>(null)
+  const [phonesOf, setPhonesOf] = useState<TeamMember | null>(null)
   const [showOwnPassword, setShowOwnPassword] = useState(false)
 
   const { data: team = [], isLoading } = useQuery({ queryKey: ['team'], queryFn: getTeam })
@@ -40,6 +42,7 @@ export default function TeamPage() {
     onToggleActive: () =>
       updateMut.mutate({ id: m.id, data: { is_active: !m.is_active } }),
     onReset: () => setResetting(m),
+    onPhones: () => setPhonesOf(m),
   })
 
   return (
@@ -89,7 +92,7 @@ export default function TeamPage() {
                 <tr>
                   <th>Account</th>
                   <th>Ruolo</th>
-                  <th>Creato</th>
+                  <th className="hidden 2xl:table-cell">Creato</th>
                   <th>Stato</th>
                   <th className="text-right"><span className="sr-only">Azioni</span></th>
                 </tr>
@@ -110,6 +113,9 @@ export default function TeamPage() {
       )}
       {resetting && (
         <ResetPasswordSheet member={resetting} onClose={() => setResetting(null)} />
+      )}
+      {phonesOf && (
+        <PhonesSheet member={phonesOf} onClose={() => setPhonesOf(null)} />
       )}
       {showOwnPassword && (
         <OwnPasswordSheet onClose={() => setShowOwnPassword(false)} />
@@ -132,20 +138,27 @@ interface RowProps {
   busy: boolean
   onToggleActive: () => void
   onReset: () => void
+  onPhones: () => void
 }
 
 const roleLabel = (m: TeamMember) =>
   m.role === 'admin' ? 'Amministratore' : 'Collaboratore'
 
-/** The two actions on a row, shared by the phone card and the table line.
+/** The actions on a row, shared by the phone card and the table line.
     Deactivating yourself, or the last admin, is refused by the API — the row
     for your own account hides it so the option never looks available. */
-function RowActions({ isMe, busy, onToggleActive, onReset, member: m }: RowProps) {
+function RowActions({ isMe, busy, onToggleActive, onReset, onPhones, member: m }: RowProps) {
   return (
     <>
       <button onClick={onReset} className="btn-secondary btn-sm">
         <KeyRound className="w-3.5 h-3.5" /> Password
       </button>
+      {/* Disattivare un account scollega già tutti i telefoni. */}
+      {m.is_active && (
+        <button onClick={onPhones} className="btn-secondary btn-sm">
+          <Smartphone className="w-3.5 h-3.5" /> Telefoni
+        </button>
+      )}
       {!isMe && (
         <button
           onClick={onToggleActive}
@@ -178,7 +191,7 @@ function MemberCard(props: RowProps) {
           {format(parseISO(m.created_at), 'dd/MM/yyyy')}
         </span>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <RowActions {...props} />
       </div>
     </div>
@@ -202,7 +215,7 @@ function MemberLine(props: RowProps) {
         {roleLabel(m)}
         {m.collaborator_name && <span className="text-ink-3"> · {m.collaborator_name}</span>}
       </td>
-      <td className="text-ink-3 tabular-nums">
+      <td className="hidden 2xl:table-cell text-ink-3 tabular-nums">
         {format(parseISO(m.created_at), 'dd/MM/yyyy')}
       </td>
       <td>
@@ -211,7 +224,7 @@ function MemberLine(props: RowProps) {
         </span>
       </td>
       <td>
-        <span className="flex justify-end gap-2">
+        <span className="flex flex-wrap justify-end gap-2">
           <RowActions {...props} />
         </span>
       </td>
@@ -401,6 +414,113 @@ function ResetPasswordSheet({ member, onClose }: { member: TeamMember; onClose: 
         </form>
       )}
     </Sheet>
+  )
+}
+
+/** I telefoni collegati con l'app, e come scollegarne uno perso. */
+function PhonesSheet({ member, onClose }: { member: TeamMember; onClose: () => void }) {
+  const qc = useQueryClient()
+  const queryKey = ['app-sessions', member.id]
+  const { data: phones, error, refetch } = useQuery({
+    queryKey,
+    queryFn: () => getAppSessions(member.id),
+  })
+  // Si conferma sulla riga: uno scollegato per sbaglio deve rifare l'accesso.
+  const [asking, setAsking] = useState<number | null>(null)
+
+  const mut = useMutation({
+    mutationFn: (id: number) => closeAppSession(member.id, id),
+    // Anche se è andata male: può averlo già scollegato qualcun altro.
+    onSettled: () => { setAsking(null); return qc.invalidateQueries({ queryKey }) },
+  })
+
+  return (
+    <Sheet
+      onClose={onClose}
+      title="Telefoni collegati"
+      description={member.email}
+      footer={<button onClick={onClose} className="btn-secondary btn-sm">Chiudi</button>}
+    >
+      <div className="space-y-4">
+        {mut.isError && <ErrorNote error={mut.error} />}
+        {!phones ? (
+          error ? (
+            <div className="space-y-3">
+              <ErrorNote error={error} />
+              <button onClick={() => void refetch()} className="btn-secondary btn-sm">Riprova</button>
+            </div>
+          ) : (
+            <SkeletonList rows={2} />
+          )
+        ) : phones.length === 0 ? (
+          <EmptyState
+            icon={Smartphone}
+            title="Nessun telefono collegato"
+            description="Compaiono qui quando questa persona entra con l'app."
+          />
+        ) : (
+          <>
+            <ul className="panel divide-y divide-rule-soft">
+              {phones.map(p => (
+                <li key={p.id} className="px-4 py-3.5 flex flex-wrap items-center gap-x-3 gap-y-2.5">
+                  <PhoneFacts phone={p} />
+                  {asking === p.id ? (
+                    <span className="flex gap-2 ml-auto">
+                      <button
+                        onClick={() => setAsking(null)}
+                        disabled={mut.isPending}
+                        className="btn-secondary btn-sm"
+                      >
+                        Annulla
+                      </button>
+                      <button
+                        onClick={() => mut.mutate(p.id)}
+                        disabled={mut.isPending}
+                        className="btn-danger btn-sm"
+                      >
+                        {mut.isPending ? 'Scollego...' : 'Sì, scollega'}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => setAsking(p.id)}
+                      disabled={mut.isPending}
+                      aria-label={`Scollega ${phoneName(p)}`}
+                      className="btn-danger-outline btn-sm ml-auto"
+                    >
+                      Scollega
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">
+              Chi viene scollegato deve rifare l'accesso. Se il telefono è perso o rubato,
+              reimposta anche la password.
+            </p>
+          </>
+        )}
+      </div>
+    </Sheet>
+  )
+}
+
+const phoneName = (p: AppSession) => p.dispositivo || 'Telefono'
+
+function PhoneFacts({ phone: p }: { phone: AppSession }) {
+  return (
+    <span className="min-w-0 flex-1 basis-40">
+      <span className="block font-heading text-[15px] tracking-[0.03em] text-foreground break-words">
+        {phoneName(p)}
+      </span>
+      <span className="block text-[13px] text-muted-foreground">
+        Ultimo uso {format(parseISO(p.ultimo_uso), 'd MMM yyyy, HH:mm', { locale: it })}
+      </span>
+      <span className="block text-xs text-ink-3">
+        Collegato il {format(parseISO(p.creata_il), 'd MMM yyyy', { locale: it })}
+        {p.versione_app && ` · app ${p.versione_app}`}
+      </span>
+    </span>
   )
 }
 

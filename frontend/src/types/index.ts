@@ -450,6 +450,16 @@ export interface TeamMember {
   collaborator_name?: string | null
 }
 
+/** Un telefono su cui una persona è entrata con l'app. */
+export interface AppSession {
+  id: number
+  piattaforma: string
+  dispositivo?: string | null
+  versione_app?: string | null
+  creata_il: string
+  ultimo_uso: string
+}
+
 // ── Gift card ─────────────────────────────────────────────────────
 
 /** Ricavato da saldo, scadenza e annullamento: non è una colonna. */

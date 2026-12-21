@@ -314,3 +314,26 @@ class TestSeRedisNonRisponde:
 
         assert limiter._in_memory_fallback_enabled is True
         assert limiter._swallow_errors is True
+
+
+def test_un_redis_che_tace_non_ferma_il_gestionale():
+    """Rifiutata la connessione si passa al conteggio in memoria; se invece
+    Redis accetta e poi non risponde, serve un tempo massimo. Senza, il login
+    restava fermo, e con lui tutte le altre richieste."""
+    import socket
+    import time
+
+    import pytest
+    from limits.storage import storage_from_string
+    from redis.exceptions import RedisError
+
+    from app.rate_limit import _OPZIONI_REDIS
+
+    with socket.socket() as muto:
+        muto.bind(("127.0.0.1", 0))
+        muto.listen()
+        deposito = storage_from_string(f"redis://127.0.0.1:{muto.getsockname()[1]}/0", **_OPZIONI_REDIS)
+        inizio = time.monotonic()
+        with pytest.raises(RedisError):
+            deposito.incr("prova", 60)
+        assert time.monotonic() - inizio < 3

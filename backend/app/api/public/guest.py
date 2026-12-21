@@ -13,7 +13,7 @@ vedi `_collega_per_telefono` in `auth.py`.
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -108,7 +108,8 @@ async def request_code(
 @router.post("/appointments", response_model=PortalAppointmentOut, status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
 async def book_as_guest(
-    request: Request, payload: GuestBooking, db: Annotated[AsyncSession, Depends(get_db)]
+    request: Request, payload: GuestBooking, dopo: BackgroundTasks,
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     # Prima l'orario, poi il codice: un orario appena preso da un'altra non
     # deve costare il codice, che resta buono per scegliere il successivo.
@@ -133,5 +134,5 @@ async def book_as_guest(
     client = await _scheda_per(db, payload)
     await controlla_richieste_in_attesa(db, client)
     return await registra_prenotazione(
-        db, client, payload.collaborator_id, services, start, end, payload.notes,
+        dopo, db, client, payload.collaborator_id, services, start, end, payload.notes,
     )

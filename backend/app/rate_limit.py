@@ -24,6 +24,8 @@ import logging
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 
@@ -119,12 +121,25 @@ def per_email(request: Request) -> str:
     return f"email:{impronta}"
 
 
+_STORAGE = settings.RATE_LIMIT_STORAGE_URI or settings.REDIS_URL
+
+# Un secondo e un tentativo solo. Il ripiego in memoria qui sotto scatta quando
+# Redis dà errore: se invece tace, senza un tempo massimo si aspetta, e siccome
+# il limitatore è sincrono aspetta tutto il gestionale. Misurato con un
+# indirizzo che non risponde: login fermo per oltre un minuto.
+_OPZIONI_REDIS = {
+    "socket_connect_timeout": 1,
+    "socket_timeout": 1,
+    "retry": Retry(NoBackoff(), 0),
+}
+
 limiter = Limiter(
     key_func=client_ip,
     # Redis c'è già per Celery. Serve perché i contatori sopravvivano ai
     # riavvii: tenerli in memoria vorrebbe dire che un `docker restart` — o un
     # redeploy — azzera il budget di chi stava insistendo.
-    storage_uri=settings.RATE_LIMIT_STORAGE_URI or settings.REDIS_URL,
+    storage_uri=_STORAGE,
+    storage_options=_OPZIONI_REDIS if _STORAGE.startswith("redis") else {},
     enabled=settings.RATE_LIMIT_ENABLED,
     # Nessun limite globale: le rotte non elencate restano libere. Un tetto su
     # tutto colpirebbe l'agenda, che dal salone viene interrogata di continuo.

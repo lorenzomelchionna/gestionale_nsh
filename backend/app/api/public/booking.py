@@ -1,7 +1,7 @@
 """Client-facing booking portal endpoints."""
 from typing import Annotated, List, Optional
 from datetime import date, datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
@@ -450,6 +450,7 @@ async def controlla_richieste_in_attesa(db: AsyncSession, client: Client) -> Non
 
 
 async def registra_prenotazione(
+    dopo: BackgroundTasks,
     db: AsyncSession,
     client: Client,
     collaborator_id: int,
@@ -462,7 +463,8 @@ async def registra_prenotazione(
     """Scrive la richiesta già validata, avvisa il salone, la restituisce.
 
     Con `sostituisce` è una richiesta di modifica di quell'appuntamento: stessa
-    richiesta «in attesa», avviso diverso al salone.
+    richiesta «in attesa», avviso diverso al salone. L'avviso parte `dopo` la
+    risposta: accodarlo è bloccante, e con Redis fermo la cliente aspetterebbe.
     """
     appt = Appointment(
         replaces_appointment_id=sostituisce.id if sostituisce else None,
@@ -492,9 +494,9 @@ async def registra_prenotazione(
     # the salon a stranger is waiting for an answer.
     await db.commit()
     if sostituisce is not None:
-        _trigger_change_alert(appt.id)
+        dopo.add_task(_trigger_change_alert, appt.id)
     else:
-        _trigger_new_booking_alert(appt.id)
+        dopo.add_task(_trigger_new_booking_alert, appt.id)
 
     # Rileggere invece di proiettare `appt`: la risposta ora include il nome
     # del collaboratore e quelli dei servizi, che sono relazioni non caricate
@@ -511,6 +513,7 @@ async def registra_prenotazione(
 @router.post("/appointments", response_model=PortalAppointmentOut, status_code=status.HTTP_201_CREATED)
 async def book_appointment(
     payload: AppointmentCreate,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_account: Annotated[ClientAccount, Depends(get_current_client)],
 ):
@@ -523,7 +526,7 @@ async def book_appointment(
     )
     await controlla_richieste_in_attesa(db, client)
     return await registra_prenotazione(
-        db, client, payload.collaborator_id, services, start, end, payload.notes,
+        dopo, db, client, payload.collaborator_id, services, start, end, payload.notes,
     )
 
 
@@ -558,6 +561,7 @@ async def my_appointments(
 async def request_change(
     appointment_id: int,
     payload: AppointmentCreate,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_account: Annotated[ClientAccount, Depends(get_current_client)],
 ):
@@ -610,7 +614,7 @@ async def request_change(
         raise HTTPException(status_code=400, detail="La modifica è uguale all'appuntamento attuale")
     await controlla_richieste_in_attesa(db, client)
     return await registra_prenotazione(
-        db, client, payload.collaborator_id, services, start, end, payload.notes,
+        dopo, db, client, payload.collaborator_id, services, start, end, payload.notes,
         sostituisce=vecchio,
     )
 
@@ -618,6 +622,7 @@ async def request_change(
 @router.post("/appointments/{appointment_id}/cancel", response_model=MessageResponse)
 async def cancel_my_appointment(
     appointment_id: int,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_account: Annotated[ClientAccount, Depends(get_current_client)],
 ):
@@ -651,7 +656,7 @@ async def cancel_my_appointment(
     await modifiche.annulla_richieste_aperte(db, appt)
     # Prima il commit, poi l'avviso: il worker legge dalla sua transazione.
     await db.commit()
-    _trigger_cancellation_alert(appt.id, tipo)
+    dopo.add_task(_trigger_cancellation_alert, appt.id, tipo)
     return MessageResponse(message="Appuntamento cancellato")
 
 

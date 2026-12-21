@@ -1,7 +1,7 @@
 import logging
 from typing import Annotated, List, Optional
 from datetime import date, datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_
@@ -248,6 +248,7 @@ async def _controlla_chiusura(
 @router.post("", response_model=AppointmentOutWithNames, status_code=status.HTTP_201_CREATED)
 async def create_appointment(
     payload: AppointmentCreate,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
     forza_chiusura: ForzaChiusura = False,
@@ -285,7 +286,7 @@ async def create_appointment(
     # still open points at a row it cannot see — and the client's confirmation
     # is dropped in silence.
     await db.commit()
-    _trigger_booking_confirmation(appt.id)
+    dopo.add_task(_trigger_booking_confirmation, appt.id)
 
     return await _risposta(db, await _load_appointment(db, appt.id))
 
@@ -303,6 +304,7 @@ async def get_appointment(
 async def update_appointment(
     appointment_id: int,
     payload: AppointmentUpdate,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
     forza_chiusura: ForzaChiusura = False,
@@ -351,7 +353,7 @@ async def update_appointment(
     if spostato:
         from app.tasks.reminders import ATTESA_SPOSTAMENTO
         await db.commit()
-        _avvisa_cliente(appointment_id, "spostamento", fra=ATTESA_SPOSTAMENTO)
+        dopo.add_task(_avvisa_cliente, appointment_id, "spostamento", fra=ATTESA_SPOSTAMENTO)
     await db.flush()
     return await _risposta(db, await _load_appointment(db, appointment_id))
 
@@ -370,6 +372,7 @@ async def delete_appointment(
 @router.post("/{appointment_id}/confirm", response_model=AppointmentOutWithNames)
 async def confirm_appointment(
     appointment_id: int,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
@@ -385,7 +388,7 @@ async def confirm_appointment(
     # cannot leave the client holding a confirmation for an appointment that
     # was rolled back.
     await db.commit()
-    _trigger_booking_confirmation(appointment_id)
+    dopo.add_task(_trigger_booking_confirmation, appointment_id)
     return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
@@ -393,6 +396,7 @@ async def confirm_appointment(
 async def cancel_appointment(
     appointment_id: int,
     payload: AppointmentReject,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
@@ -405,7 +409,7 @@ async def cancel_appointment(
     a.rejection_reason = payload.reason
     await modifiche.annulla_richieste_aperte(db, a)
     await db.commit()
-    _avvisa_cliente(appointment_id, tipo)
+    dopo.add_task(_avvisa_cliente, appointment_id, tipo)
     return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
@@ -413,6 +417,7 @@ async def cancel_appointment(
 async def reject_appointment(
     appointment_id: int,
     payload: AppointmentReject,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
@@ -425,7 +430,7 @@ async def reject_appointment(
     a.rejection_reason = payload.reason
     await modifiche.annulla_richieste_aperte(db, a)
     await db.commit()
-    _avvisa_cliente(appointment_id, tipo)
+    dopo.add_task(_avvisa_cliente, appointment_id, tipo)
     return await _risposta(db, await _load_appointment(db, appointment_id))
 
 

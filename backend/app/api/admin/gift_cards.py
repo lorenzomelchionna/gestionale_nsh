@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -151,6 +151,7 @@ async def get_by_code(
 @router.post("", response_model=GiftCardOut, status_code=status.HTTP_201_CREATED)
 async def create_gift_card(
     payload: GiftCardCreate,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
 ):
@@ -199,7 +200,7 @@ async def create_gift_card(
     # Commit prima di accodare: il worker legge da una transazione sua, e un id
     # passato mentre questa è ancora aperta punta a una riga che non vede.
     await db.commit()
-    _trigger_gift_card_email(card_id)
+    dopo.add_task(_trigger_gift_card_email, card_id)
 
     return GiftCardOut.from_card(await _load(db, card_id))
 
@@ -296,6 +297,7 @@ async def cancel_gift_card(
 @router.post("/{gift_card_id}/resend-email", response_model=GiftCardOut)
 async def resend_gift_card_email(
     gift_card_id: int,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
     payload: Optional[GiftCardResend] = None,
@@ -317,5 +319,5 @@ async def resend_gift_card_email(
     if payload is not None and payload.recipient_email is not None:
         card.recipient_email = str(payload.recipient_email)
     await db.commit()
-    _trigger_gift_card_email(gift_card_id)
+    dopo.add_task(_trigger_gift_card_email, gift_card_id)
     return GiftCardOut.from_card(await _load(db, gift_card_id))

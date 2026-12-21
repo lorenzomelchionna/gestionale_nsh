@@ -8,6 +8,16 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.17.0] — 2026-12-21
+
+### Novità
+
+- in Team si vedono i telefoni collegati e si possono scollegare
+
+### Correzioni
+
+- con Redis fermo il gestionale e le prenotazioni non si bloccano più
+
 ## [1.16.1] — 2026-12-20
 
 ### Correzioni

@@ -229,3 +229,23 @@ class TestAccodareNonBlocca:
         from app.tasks.celery_app import celery_app
 
         assert celery_app.conf.broker_connection_retry_on_startup is True
+
+    async def test_nessuna_rotta_accoda_mentre_la_cliente_aspetta(self):
+        """`.delay()` è bloccante: con Redis fermo sono circa sei secondi, e
+        chiamato dentro una rotta async ferma anche le richieste di tutti gli
+        altri. Si accoda dopo la risposta (`BackgroundTasks`) o in un thread."""
+        import ast
+        from pathlib import Path
+
+        dirette = []
+        for file in Path("app/api").rglob("*.py"):
+            for rotta in ast.walk(ast.parse(file.read_text())):
+                if not isinstance(rotta, ast.AsyncFunctionDef):
+                    continue
+                for c in ast.walk(rotta):
+                    nome = isinstance(c, ast.Call) and (
+                        getattr(c.func, "id", None) or getattr(c.func, "attr", ""))
+                    if nome and (nome.startswith("_trigger_")
+                                 or nome in {"_avvisa_cliente", "delay", "apply_async"}):
+                        dirette.append(f"{file}:{c.lineno} {nome}")
+        assert dirette == []

@@ -71,6 +71,9 @@ const STATO_TWILIO = `${API_PUBBLICA}/api/public/whatsapp/stato`;
 // l'indirizzo Railway del sito, e le email che spedisce lui (conferme, con
 // il link nell'evento del calendario) puntavano lì invece che a www.
 //
+// Notifiche dell'app (2026-12-21): `EXPO_ACCESS_TOKEN` solo sul worker, che è
+// chi le manda: `preserve()`.
+//
 // Battito (2026-11-23): `HEARTBEAT_URL` solo sul worker, che lo chiama a ogni
 // giro dei promemoria (`app/battito.py`). Chi ha l'URL può battere al posto
 // del worker e nascondere un guasto: `preserve()`.
@@ -107,7 +110,7 @@ export default defineRailway(() => {
     replicas: { "europe-west4-drams3a": 1 },
     deploy: { restartPolicyMaxRetries: 3 },
     networking: { privateNetworkEndpoint: "celery-worker" },
-    env: { ACCESS_TOKEN_EXPIRE_MINUTES: preserve(), ALGORITHM: preserve(), APP_ENV: preserve(), BREVO_API_KEY: backend.env.BREVO_API_KEY, DATABASE_URL: Postgres.env.DATABASE_URL, EMAILS_FROM_EMAIL: MITTENTE, EMAILS_FROM_NAME: preserve(), FRONTEND_URL: backend.env.FRONTEND_URL, REDIS_URL: Redis.env.REDIS_URL, REFRESH_TOKEN_EXPIRE_DAYS: preserve(), SECRET_KEY: backend.env.SECRET_KEY, SEED_DEMO: preserve(), SMTP_HOST: preserve(), SMTP_PASSWORD: preserve(), SMTP_PORT: preserve(), SMTP_USER: preserve(), TWILIO_ACCOUNT_SID: preserve(), TWILIO_AUTH_TOKEN: preserve(), TWILIO_TEMPLATE_CONFERMA: preserve(), TWILIO_TEMPLATE_PROMEMORIA: preserve(), TWILIO_TEMPLATE_VERIFICA: preserve(), TWILIO_WHATSAPP_FROM: preserve(), TWILIO_STATUS_CALLBACK_URL: backend.env.TWILIO_STATUS_CALLBACK_URL, SENTRY_DSN: backend.env.SENTRY_DSN, HEARTBEAT_URL: preserve(), API_URL: backend.env.API_URL },
+    env: { ACCESS_TOKEN_EXPIRE_MINUTES: preserve(), ALGORITHM: preserve(), APP_ENV: preserve(), BREVO_API_KEY: backend.env.BREVO_API_KEY, DATABASE_URL: Postgres.env.DATABASE_URL, EMAILS_FROM_EMAIL: MITTENTE, EMAILS_FROM_NAME: preserve(), FRONTEND_URL: backend.env.FRONTEND_URL, REDIS_URL: Redis.env.REDIS_URL, REFRESH_TOKEN_EXPIRE_DAYS: preserve(), SECRET_KEY: backend.env.SECRET_KEY, SEED_DEMO: preserve(), SMTP_HOST: preserve(), SMTP_PASSWORD: preserve(), SMTP_PORT: preserve(), SMTP_USER: preserve(), TWILIO_ACCOUNT_SID: preserve(), TWILIO_AUTH_TOKEN: preserve(), TWILIO_TEMPLATE_CONFERMA: preserve(), TWILIO_TEMPLATE_PROMEMORIA: preserve(), TWILIO_TEMPLATE_VERIFICA: preserve(), TWILIO_WHATSAPP_FROM: preserve(), TWILIO_STATUS_CALLBACK_URL: backend.env.TWILIO_STATUS_CALLBACK_URL, SENTRY_DSN: backend.env.SENTRY_DSN, HEARTBEAT_URL: preserve(), EXPO_ACCESS_TOKEN: preserve(), API_URL: backend.env.API_URL },
   });
   const frontend = service("frontend", {
     source: github("lorenzomelchionna/gestionale_nsh", { checkSuites: false, rootDirectory: "/frontend" }),

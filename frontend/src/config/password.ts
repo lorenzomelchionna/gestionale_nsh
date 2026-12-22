@@ -4,3 +4,7 @@
  *  registrazione e dal reset: due copie del numero erano già diventate due
  *  numeri diversi (la registrazione scriveva «almeno 6»). */
 export const MIN_PASSWORD = 10
+
+/** Per chi lavora in salone: `UserCreate` e `PasswordChange` in
+ *  `schemas/user.py`. */
+export const MIN_PASSWORD_STAFF = 12

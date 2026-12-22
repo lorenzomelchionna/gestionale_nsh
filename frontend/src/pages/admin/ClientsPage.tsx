@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { format, parseISO } from 'date-fns'
 import { Plus, ChevronRight, Users, Phone, Mail } from 'lucide-react'
-import { getClients, createClient } from '@/services/api'
+import { getClients, getDeletedClients, createClient } from '@/services/api'
 import type { Client } from '@/types'
 import ClientFormSheet from '@/components/admin/ClientFormSheet'
 import { useAuthStore } from '@/store/authStore'
@@ -20,6 +20,7 @@ export default function ClientsPage() {
   const [search, setSearch] = useState(params.get('q') ?? '')
   const [page, setPage] = useState(1)
   const [showCreate, setShowCreate] = useState(false)
+  const [soloEliminate, setSoloEliminate] = useState(false)
 
   // Searching again from the top bar while already on this page only changes
   // the URL, so the term has to be picked up here as well as on mount.
@@ -31,8 +32,8 @@ export default function ClientsPage() {
   }, [q])
 
   const { data, isLoading } = useQuery({
-    queryKey: ['clients', page, search],
-    queryFn: () => getClients({ page, search }),
+    queryKey: ['clients', soloEliminate ? 'eliminate' : 'attive', page, search],
+    queryFn: () => (soloEliminate ? getDeletedClients : getClients)({ page, search }),
   })
 
   const createMut = useMutation({
@@ -46,7 +47,7 @@ export default function ClientsPage() {
     <div className="space-y-5">
       <PageHeader
         title="Clienti"
-        subtitle={data ? `${data.total} in archivio` : undefined}
+        subtitle={data ? `${data.total} ${soloEliminate ? 'eliminate' : 'in archivio'}` : undefined}
         action={isAdmin ? (
           <button onClick={() => setShowCreate(true)} className="btn-primary">
             <Plus className="w-4 h-4" /> Nuovo cliente
@@ -60,20 +61,31 @@ export default function ClientsPage() {
         placeholder="Cerca per nome, telefono, email..."
       />
 
+      {isAdmin && (
+        <button
+          type="button"
+          onClick={() => { setSoloEliminate(v => !v); setPage(1) }}
+          className="text-[13px] text-primary-dark hover:underline"
+        >
+          {soloEliminate ? 'Torna alle clienti in archivio' : 'Schede eliminate'}
+        </button>
+      )}
+
       {isLoading ? (
         <SkeletonList rows={5} />
       ) : clients.length === 0 ? (
         <div className="panel">
           <EmptyState
             icon={Users}
-            title={search ? 'Nessun risultato' : 'Nessun cliente'}
+            title={search ? 'Nessun risultato' : soloEliminate ? 'Nessuna scheda eliminata' : 'Nessun cliente'}
             description={
               search
                 ? 'Prova con un altro nome, numero o email.'
+                : soloEliminate ? 'Le schede eliminate compaiono qui e si possono ripristinare.'
                 : isAdmin ? 'Aggiungi il primo cliente per iniziare.' : 'Le schede le crea un amministratore.'
             }
             action={
-              !search && isAdmin && (
+              !search && isAdmin && !soloEliminate && (
                 <button onClick={() => setShowCreate(true)} className="btn-primary">
                   <Plus className="w-4 h-4" /> Nuovo cliente
                 </button>

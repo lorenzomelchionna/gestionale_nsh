@@ -73,7 +73,7 @@ export default function ClientPasswordSheet({
           <Check className="w-4 h-4 shrink-0 mt-0.5" />
           <p>
             Password aggiornata. Comunicagliela a voce: potrà cambiarla dal
-            portale dopo l'accesso.
+            portale, in fondo all'area personale.
           </p>
         </div>
       ) : (

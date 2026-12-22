@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Merge, UserPlus, Pencil, Trash2 } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
 import { it } from 'date-fns/locale'
-import { getClient, getClientAppointments, updateClient, deleteClient } from '@/services/api'
+import { getClient, getClientAppointments, updateClient, deleteClient, restoreClient } from '@/services/api'
 import type { Appointment, Client } from '@/types'
 import { SkeletonList } from '@/components/ui'
 import Sheet from '@/components/ui/Sheet'
@@ -13,6 +13,7 @@ import MergeClientsSheet from '@/components/admin/MergeClientsSheet'
 import ClientPasswordSheet from '@/components/admin/ClientPasswordSheet'
 import ClientPortalAccountSheet from '@/components/admin/ClientPortalAccountSheet'
 import ClientFormSheet from '@/components/admin/ClientFormSheet'
+import { testoErrore } from '@/utils/errori'
 import clsx from 'clsx'
 
 const STATUS_LABELS: Record<string, string> = {
@@ -57,6 +58,11 @@ export default function ClientDetailPage() {
     onSuccess: () => { refreshClientLists(); navigate('/admin/clients') },
   })
 
+  const restoreMut = useMutation({
+    mutationFn: () => restoreClient(clientId),
+    onSuccess: refreshClientLists,
+  })
+
   const { data: client, isLoading } = useQuery({
     queryKey: ['client', clientId],
     queryFn: () => getClient(clientId),
@@ -92,7 +98,7 @@ export default function ClientDetailPage() {
             manutenzione che capita di rado, non un gesto quotidiano — e da
             qui è chiaro *quale* scheda resta, cioè quella che si sta
             guardando. */}
-        {isAdmin && (
+        {isAdmin && client.is_active && (
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           <button
             type="button"
@@ -154,6 +160,30 @@ export default function ClientDetailPage() {
         )}
       </div>
 
+      {!client.is_active && (
+        <div className="panel border-primary bg-primary/10 p-4 flex flex-wrap items-center gap-3">
+          <p className="text-sm text-foreground flex-1 min-w-[14rem]">
+            Questa scheda è stata eliminata.
+            {client.account_id != null && ' Finché non la ripristini la cliente non può entrare nel portale.'}
+          </p>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => restoreMut.mutate()}
+              disabled={restoreMut.isPending}
+              className="btn-primary btn-sm"
+            >
+              {restoreMut.isPending ? 'Ripristino...' : 'Ripristina'}
+            </button>
+          )}
+          {restoreMut.isError && (
+            <p role="alert" className="w-full text-[13px] text-danger">
+              {testoErrore(restoreMut.error, 'Ripristino non riuscito. Riprova.')}
+            </p>
+          )}
+        </div>
+      )}
+
       {showEdit && (
         <ClientFormSheet
           client={client}
@@ -190,8 +220,9 @@ export default function ClientDetailPage() {
               dall'elenco clienti e dalla ricerca.
             </p>
             <p className="text-muted-foreground">
-              Gli appuntamenti e gli incassi già registrati restano nello storico.
-              {client.account_id != null && ' Ha un accesso al portale: da ora non potrà più prenotare.'}
+              Gli appuntamenti e gli incassi già registrati restano nello storico,
+              e la scheda si può ripristinare da Clienti → Schede eliminate.
+              {client.account_id != null && ' Ha un accesso al portale: da ora non potrà più entrare. Se è un doppione, usa «Unisci duplicato» dalla scheda da tenere.'}
             </p>
             {deleteMut.isError && (
               <p role="alert" className="text-[13px] text-danger bg-danger/10 px-3 py-2.5">

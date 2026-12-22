@@ -152,7 +152,7 @@ export default function ClientPortalAccountSheet({
 
               <p className="text-[13px] text-muted-foreground">
                 Verrà generata una password temporanea da consegnarle. Potrà
-                cambiarla dal portale dopo il primo accesso.
+                cambiarla dal portale, in fondo all'area personale.
               </p>
             </>
           ) : (

@@ -207,6 +207,12 @@ export const clientForgotPassword = (email: string) =>
 export const clientResetPassword = (token: string, newPassword: string) =>
   publicApi.post('/auth/reset-password', { token, new_password: newPassword }).then(r => r.data)
 
+/** La cliente cambia la sua: gli altri dispositivi escono, questo resta dentro. */
+export const clientChangePassword = (current_password: string, new_password: string) =>
+  publicApi
+    .post<TokenResponse>('/auth/change-password', { current_password, new_password })
+    .then(r => useClientAuth.getState().rinnova(r.data.access_token, r.data.refresh_token))
+
 export const getMyAppointments = () =>
   publicApi.get<Appointment[]>('/appointments').then(r => r.data)
 

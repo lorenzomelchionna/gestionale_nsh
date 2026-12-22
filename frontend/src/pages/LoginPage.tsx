@@ -77,6 +77,9 @@ export default function LoginPage() {
   const [form, setForm] = useState({
     first_name: '', last_name: '', phone: '', birth_date: '',
   })
+  // L'indirizzo con cui è stata fatta la registrazione qui sopra: i dati del
+  // modulo valgono solo per quello, non per chi entra dopo con un altro.
+  const [registrata, setRegistrata] = useState<string | null>(null)
   const [code, setCode] = useState('')
   // Il numero a cui è partito il codice WhatsApp, da scrivere sullo schermo:
   // il 2 ottobre una cliente col numero sbagliato aspettava un codice che
@@ -160,6 +163,7 @@ export default function LoginPage() {
     try {
       const result = await clientRegister({ ...form, email, password })
       // No session yet: the account exists but the address is unproven.
+      setRegistrata(email)
       setMode('verify')
       if (result.email_sent) {
         setNotice(`Abbiamo inviato un codice a ${email}.`)
@@ -186,7 +190,13 @@ export default function LoginPage() {
     setError('')
     setLoading(true)
     try {
-      const result = await verifyEmail(email, code.trim())
+      const result = await verifyEmail(
+        email, code.trim(),
+        // Una password più corta è di prima che ci fosse il minimo: il server
+        // la rifiuterebbe insieme al codice, e quella che ha va già bene.
+        password.length < MIN_PASSWORD ? undefined
+          : { password, ...(registrata === email ? form : {}) },
+      )
       if ('access_token' in result) {
         // Un account che aveva già il telefono verificato — registrato prima
         // che questo passo esistesse, o già completato — entra subito, come

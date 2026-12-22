@@ -460,6 +460,47 @@ async def _async_send_gift_card(gift_card_id: int):
         await task_engine.dispose()
 
 
+# ── Messaggi a molte clienti (pagina Messaggi) ────────────────────
+
+@celery_app.task(name="app.tasks.reminders.lavora_invio")
+def lavora_invio(invio_id: int):
+    """Un gruppo di destinatarie, poi si rimette in coda dietro agli altri compiti."""
+    if _run_async(_async_lavora_invio(invio_id)):
+        lavora_invio.delay(invio_id)
+
+
+async def _async_lavora_invio(invio_id: int) -> bool:
+    from app.database import create_task_session_factory
+    from app.services import invii
+
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            return await invii.lavora(db, invio_id)
+    finally:
+        await task_engine.dispose()
+
+
+@celery_app.task(name="app.tasks.reminders.riprendi_invii")
+def riprendi_invii():
+    """Rimette in coda gli invii fermi. Chi l'ha già ricevuto non lo riceve di nuovo."""
+    for invio_id in _run_async(_async_invii_fermi()):
+        log.warning("invio di massa ripreso", extra={"id_invio": invio_id})
+        lavora_invio.delay(invio_id)
+
+
+async def _async_invii_fermi() -> list[int]:
+    from app.database import create_task_session_factory
+    from app.services import invii
+
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            return await invii.fermi(db)
+    finally:
+        await task_engine.dispose()
+
+
 # ── Ogni notte: registro dei messaggi oltre i sei mesi ─────────────
 
 @celery_app.task(name="app.tasks.reminders.pulisci_registro_messaggi")
@@ -470,12 +511,14 @@ def pulisci_registro_messaggi():
 
 async def _async_pulisci_registro():
     from app.database import create_task_session_factory
+    from app.services import invii
     from app.services.registro import pulisci
 
     task_engine, session_factory = create_task_session_factory()
     try:
         async with session_factory() as db:
             cancellate = await pulisci(db)
+            await invii.pulisci(db)
             await db.commit()
             log.info("registro messaggi pulito", extra={"righe_cancellate": cancellate})
     finally:

@@ -334,6 +334,8 @@ export interface SendMessageRequest {
   body: string
   filter: MessageFilter
   channel?: MessageChannel
+  /** Lo stesso messaggio allo stesso gruppo entro un giorno: solo se chiesto apposta. */
+  ripeti?: boolean
 }
 
 export interface MessageRecipient {
@@ -347,14 +349,27 @@ export interface MessageRecipient {
 export interface PreviewResponse {
   count: number
   recipients: MessageRecipient[]
+  via_email: number
+  via_whatsapp: number
+  raggiungibili: number
 }
 
-export interface SendResponse {
-  sent: number
-  skipped: number
-  errors: number
-  sent_email?: number
-  sent_whatsapp?: number
+/** Un invio e a che punto è: lo lavora il server, anche a pagina chiusa. */
+export interface InvioMassa {
+  id: number
+  creato_il: string
+  canale: MessageChannel
+  oggetto: string
+  testo: string
+  in_corso: boolean
+  totale: number
+  da_inviare: number
+  inviati: number
+  saltati: number
+  errori: number
+  incerti: number
+  email: number
+  whatsapp: number
 }
 
 // ── Waitlist ──────────────────────────────────────────────────────

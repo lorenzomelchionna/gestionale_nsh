@@ -40,3 +40,15 @@ PYSEC-2026-1325
 # alla prima versione di python-jose che lo corregge (allora: aggiornare e
 # togliere questa riga). L'alternativa a lungo termine è PyJWT, mantenuta.
 GHSA-3qf3-8w2g-rqmx
+
+# ── pillow 13.0.0 ────────────────────────────────────────────────────
+# GHSA-rr9w-vmjp-9cg9 — `ImageMath`: INT32_MIN diviso (o modulo) -1 fa
+# cadere il processo. Segnalata il 2026-12-22.
+#
+# **Non esiste una versione corretta** (13.0.0 è l'ultima).
+#
+# E non ci riguarda: `ImageMath` qui non si usa da nessuna parte. L'immagine
+# che innesca il difetto è inoltre un TIFF a 32 bit, e `app/services/images.py`
+# apre solo JPEG, PNG e WebP (`formats=ALLOWED_FORMATS`).
+# Da togliere alla prima versione di Pillow che lo corregge.
+GHSA-rr9w-vmjp-9cg9

@@ -75,6 +75,25 @@ class MergePreview(BaseModel):
 MIN_CLIENT_PASSWORD = 10
 
 
+def _telefono(value: str) -> str:
+    """Normalised before registration looks for an existing client by phone,
+    so the lookup compares the same shape that admin-entered records hold."""
+    normalised = to_e164(value)
+    if normalised is None:
+        raise ValueError("Il numero di telefono è obbligatorio")
+    return normalised
+
+
+def _nascita(value: date) -> date:
+    """Catches the two typos a date field invites: the wrong year, and today."""
+    today = date.today()
+    if value >= today:
+        raise ValueError("La data di nascita deve essere nel passato")
+    if value < today.replace(year=today.year - 120):
+        raise ValueError("Data di nascita non valida")
+    return value
+
+
 class ClientRegister(BaseModel):
     first_name: str
     last_name: str
@@ -89,23 +108,12 @@ class ClientRegister(BaseModel):
     @field_validator("phone")
     @classmethod
     def normalise_phone(cls, value: str) -> str:
-        """Normalised before registration looks for an existing client by phone,
-        so the lookup compares the same shape that admin-entered records hold."""
-        normalised = to_e164(value)
-        if normalised is None:
-            raise ValueError("Il numero di telefono è obbligatorio")
-        return normalised
+        return _telefono(value)
 
     @field_validator("birth_date")
     @classmethod
     def must_be_a_plausible_birthday(cls, value: date) -> date:
-        """Catches the two typos a date field invites: the wrong year, and today."""
-        today = date.today()
-        if value >= today:
-            raise ValueError("La data di nascita deve essere nel passato")
-        if value < today.replace(year=today.year - 120):
-            raise ValueError("Data di nascita non valida")
-        return value
+        return _nascita(value)
 
 
 class ClientAccountOut(BaseModel):
@@ -132,9 +140,32 @@ class VerificationRequired(BaseModel):
     email_sent: bool = True
 
 
+class DatiRegistrazione(BaseModel):
+    """Quello che ha scritto chi sta inserendo il codice, rimandato insieme al
+    codice (vedi `verify_email`). Solo la password se arriva dal login: lì il
+    resto non è stato riscritto."""
+    password: str = Field(min_length=MIN_CLIENT_PASSWORD)
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    phone: Optional[str] = None
+    birth_date: Optional[date] = None
+
+    @field_validator("phone")
+    @classmethod
+    def normalise_phone(cls, value: Optional[str]) -> Optional[str]:
+        return None if value is None else _telefono(value)
+
+    @field_validator("birth_date")
+    @classmethod
+    def must_be_a_plausible_birthday(cls, value: Optional[date]) -> Optional[date]:
+        return None if value is None else _nascita(value)
+
+
 class EmailVerification(BaseModel):
     email: EmailStr
     code: str
+    # Facoltativo: le app già installate e le pagine già aperte non lo mandano.
+    dati: Optional[DatiRegistrazione] = None
 
 
 class PhoneVerificationRequired(BaseModel):

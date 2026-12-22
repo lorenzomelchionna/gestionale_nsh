@@ -1,8 +1,16 @@
 """
 Seed script – populates DB with realistic demo data.
 Usage: python seed.py
+
+⚠️ Cancella tutte le tabelle prima di ricrearle. Per questo si rifiuta di
+partire fuori dallo sviluppo locale, e se nel database c'è già qualcosa chiede
+di scriverne il nome (o di passarlo: `python seed.py --cancella new_style_hair`).
 """
 import asyncio
+import sys
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from app.config import settings
 from datetime import datetime, date, time, timedelta, timezone
 from app.database import AsyncSessionLocal, engine, Base
 from app.models.user import User, UserRole
@@ -17,6 +25,57 @@ from app.models.booking_config import BookingConfig
 from app.models.extra_day import CollaboratorExtraDay
 from app.utils.tempo import istante
 from app.utils.auth import hash_password_sync
+
+
+# `db` è il nome del servizio in Docker Compose.
+HOST_LOCALI = {"localhost", "127.0.0.1", "::1", "db"}
+# Come si chiama il database su Railway. `localhost` da solo non basta a dire
+# «sviluppo»: il tunnel di `railway connect` porta la produzione su localhost.
+NOMI_VIETATI = {"railway"}
+
+
+def rifiuto(url: str, app_env: str) -> str | None:
+    """Perché su questo database non si parte, o None se si può."""
+    indirizzo = make_url(url)
+    if app_env not in ("development", "test"):
+        return f"APP_ENV è «{app_env}»: questo script cancella tutto, va usato solo in sviluppo."
+    if indirizzo.host not in HOST_LOCALI:
+        return f"Il database sta su «{indirizzo.host}», non su questo computer."
+    if indirizzo.database in NOMI_VIETATI:
+        return f"«{indirizzo.database}» è il nome del database di produzione (un tunnel aperto?)."
+    return None
+
+
+async def _clienti_presenti() -> int:
+    async with engine.connect() as conn:
+        if (await conn.execute(text("SELECT to_regclass('public.clients')"))).scalar() is None:
+            return 0
+        return (await conn.execute(text("SELECT count(*) FROM clients"))).scalar_one()
+
+
+async def controlla(argomenti: list[str]) -> None:
+    """Si ferma qui se il database non è quello giusto da buttare."""
+    motivo = rifiuto(settings.DATABASE_URL, settings.APP_ENV)
+    if motivo:
+        raise SystemExit(f"Mi fermo, non ho toccato niente. {motivo}")
+    presenti = await _clienti_presenti()
+    if not presenti:
+        return
+    nome = make_url(settings.DATABASE_URL).database
+    if argomenti[:1] == ["--cancella"]:
+        scritto = argomenti[1] if len(argomenti) > 1 else ""
+    elif sys.stdin.isatty():
+        scritto = input(
+            f"Il database «{nome}» contiene {presenti} clienti e verrà cancellato per intero.\n"
+            "Per andare avanti scrivi il suo nome: "
+        ).strip()
+    else:
+        scritto = ""
+    if scritto != nome:
+        raise SystemExit(
+            f"Mi fermo, non ho toccato niente. «{nome}» contiene {presenti} clienti: "
+            f"per cancellarlo davvero, python seed.py --cancella {nome}"
+        )
 
 
 async def seed():
@@ -274,5 +333,10 @@ async def seed():
         print("  Giulia (cliente online): giulia.marino@email.it / giulia123")
 
 
+async def principale(argomenti: list[str]):
+    await controlla(argomenti)
+    await seed()
+
+
 if __name__ == "__main__":
-    asyncio.run(seed())
+    asyncio.run(principale(sys.argv[1:]))

@@ -444,13 +444,16 @@ export const getYearlyChart = (year?: number) =>
 
 // ── Messaging ─────────────────────────────────────────────────────
 
-import type { SendMessageRequest, PreviewResponse, SendResponse } from '@/types'
+import type { SendMessageRequest, PreviewResponse, InvioMassa } from '@/types'
 
 export const previewMessage = (data: SendMessageRequest) =>
   api.post<PreviewResponse>('/admin/messaging/preview', data).then(r => r.data)
 
 export const sendMessage = (data: SendMessageRequest) =>
-  api.post<SendResponse>('/admin/messaging/send', data).then(r => r.data)
+  api.post<InvioMassa>('/admin/messaging/send', data).then(r => r.data)
+
+export const getInvii = () =>
+  api.get<InvioMassa[]>('/admin/messaging/invii').then(r => r.data)
 
 // ── Waitlist ──────────────────────────────────────────────────────
 

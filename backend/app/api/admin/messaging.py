@@ -1,6 +1,8 @@
 """Admin messaging: send custom messages to filtered subsets of clients."""
+import logging
+from datetime import datetime
 from typing import Optional, Literal
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select, and_, extract
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,9 +11,16 @@ from app.database import get_db
 from app.dependencies import require_admin
 from app.models.client import Client, scheda_in_uso
 from app.models.appointment import Appointment
+from app.models.booking_config import BookingConfig
+from app.models.invio_massa import InvioMassa
 from app.models.product import ProductMovement, MovementType
+from app.models.user import User
+from app.services import invii
+from app.utils.tempo import oggi_salone, SALONE
 
 router = APIRouter(prefix="/messaging", tags=["messaging"])
+
+log = logging.getLogger("nsh.attivita")
 
 
 # ── Schemas ───────────────────────────────────────────────────────
@@ -32,6 +41,9 @@ class SendMessageRequest(BaseModel):
     body: str
     filter: MessageFilter = MessageFilter()
     channel: ChannelType = "both"          # email | whatsapp | both
+    # Lo stesso messaggio allo stesso gruppo, entro un giorno: solo se lo si
+    # chiede di nuovo apposta.
+    ripeti: bool = False
 
 
 class RecipientOut(BaseModel):
@@ -45,14 +57,29 @@ class RecipientOut(BaseModel):
 class PreviewResponse(BaseModel):
     count: int
     recipients: list[RecipientOut]
+    # Quante ne raggiunge il canale scelto. `count` conta anche chi non ha
+    # lasciato né email né telefono.
+    via_email: int = 0
+    via_whatsapp: int = 0
+    raggiungibili: int = 0
 
 
-class SendResponse(BaseModel):
-    sent: int          # clients reached on at least one channel
-    skipped: int       # clients reached on none (no contacts / channels disabled)
-    errors: int
-    sent_email: int = 0
-    sent_whatsapp: int = 0
+class InvioOut(BaseModel):
+    """Un invio e a che punto è. `incerti`: interrotti mentre partivano."""
+    id: int
+    creato_il: datetime
+    canale: ChannelType
+    oggetto: str
+    testo: str
+    in_corso: bool
+    totale: int
+    da_inviare: int
+    inviati: int
+    saltati: int
+    errori: int
+    incerti: int
+    email: int
+    whatsapp: int
 
 
 # ── Helpers ───────────────────────────────────────────────────────
@@ -128,8 +155,18 @@ async def preview_message(
 ):
     """Return the list of clients who would receive this message."""
     clients = await _resolve_recipients(db, payload.filter)
+    cfg = (await db.execute(select(BookingConfig).limit(1))).scalar_one_or_none()
+    # Le stesse regole di chi spedisce (`notifications._personalizzato`).
+    email = {c.id for c in clients if payload.channel != "whatsapp" and c.email}
+    whatsapp = {
+        c.id for c in clients
+        if payload.channel != "email" and cfg and cfg.whatsapp_enabled and c.phone
+    }
     return PreviewResponse(
         count=len(clients),
+        via_email=len(email),
+        via_whatsapp=len(whatsapp),
+        raggiungibili=len(email | whatsapp),
         recipients=[
             RecipientOut(
                 id=c.id,
@@ -143,37 +180,71 @@ async def preview_message(
     )
 
 
-@router.post("/send", response_model=SendResponse)
+def _trigger_invio(invio_id: int) -> None:
+    """Passa l'invio al worker. Se Redis non risponde resta registrato, e lo
+    riprende `riprendi_invii` entro una ventina di minuti."""
+    try:
+        from app.tasks.reminders import lavora_invio
+        lavora_invio.delay(invio_id)
+    except Exception:
+        log.exception("invio di massa non accodato", extra={"id_invio": invio_id})
+
+
+async def _in_uscita(db: AsyncSession, elenco: list[InvioMassa]) -> list[InvioOut]:
+    conti = await invii.conteggi(db, [i.id for i in elenco])
+    fuori = []
+    for i in elenco:
+        c = dict(conti.get(i.id) or dict.fromkeys(
+            ("totale", "da_inviare", "in_invio", "inviati", "saltati", "errori", "email", "whatsapp"), 0
+        ))
+        in_corso = i.stato == "in_corso"
+        in_invio = c.pop("in_invio")
+        fuori.append(InvioOut(
+            id=i.id, creato_il=i.creato_il, canale=i.canale, oggetto=i.oggetto, testo=i.testo,
+            in_corso=in_corso, incerti=0 if in_corso else in_invio, **c,
+        ))
+    return fuori
+
+
+@router.post("/send", response_model=InvioOut, status_code=status.HTTP_202_ACCEPTED)
 async def send_message(
     payload: SendMessageRequest,
+    dopo: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Registra l'invio e lo passa al worker: a che punto è lo dice `GET /invii`."""
+    if not payload.body.strip():
+        raise HTTPException(status_code=422, detail="Scrivi il testo del messaggio")
+    if payload.channel != "whatsapp" and not payload.subject.strip():
+        raise HTTPException(status_code=422, detail="Scrivi l'oggetto dell'email")
+    clients = await _resolve_recipients(db, payload.filter)
+    if not clients:
+        raise HTTPException(status_code=400, detail="Nessuna cliente corrisponde a questa scelta")
+
+    try:
+        invio = await invii.crea(
+            db, user_id=current_user.id, canale=payload.channel, oggetto=payload.subject,
+            testo=payload.body, filtro=payload.filter.model_dump(),
+            client_ids=[c.id for c in clients], ripeti=payload.ripeti,
+        )
+    except invii.GiaInviato as e:
+        quando = e.invio.creato_il.astimezone(SALONE)
+        giorno = "oggi" if quando.date() == oggi_salone() else "ieri"
+        raise HTTPException(
+            status_code=409,
+            detail=f"Questo messaggio è già partito {giorno} alle {quando:%H:%M}, per lo stesso gruppo.",
+        )
+    # Prima il commit, poi il worker, che legge dalla sua transazione.
+    await db.commit()
+    dopo.add_task(_trigger_invio, invio.id)
+    return (await _in_uscita(db, [invio]))[0]
+
+
+@router.get("/invii", response_model=list[InvioOut])
+async def list_sends(
     db: AsyncSession = Depends(get_db),
     _=Depends(require_admin),
 ):
-    """Send a custom message to all clients matching the filter, on the chosen channel(s)."""
-    from app.utils.notifications import notify_custom
-
-    clients = await _resolve_recipients(db, payload.filter)
-    sent = skipped = errors = 0
-    sent_email = sent_whatsapp = 0
-
-    for client in clients:
-        try:
-            email_ok, wa_ok = await notify_custom(
-                db, client, payload.subject, payload.body, channel=payload.channel
-            )
-            if email_ok:
-                sent_email += 1
-            if wa_ok:
-                sent_whatsapp += 1
-            if email_ok or wa_ok:
-                sent += 1
-            else:
-                skipped += 1
-        except Exception as e:
-            print(f"[MESSAGING] Error sending to client {client.id}: {e}")
-            errors += 1
-
-    return SendResponse(
-        sent=sent, skipped=skipped, errors=errors,
-        sent_email=sent_email, sent_whatsapp=sent_whatsapp,
-    )
+    """Gli ultimi invii, dal più recente, con quante clienti hanno raggiunto."""
+    return await _in_uscita(db, await invii.ultimi(db))

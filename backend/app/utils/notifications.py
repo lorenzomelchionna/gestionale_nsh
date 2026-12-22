@@ -339,25 +339,29 @@ async def notify_custom(
     subject: str,
     body: str,
     channel: Channel = "both",
-) -> tuple[bool, bool]:
+) -> tuple[Optional[bool], Optional[bool]]:
     """
     Send a custom message on the chosen channel(s).
-    Returns (email_ok, wa_ok) — True if a real send happened on that channel.
+
+    Returns (email, whatsapp): True partito, False provato e fallito, None non
+    provato. Un invio fallito e una cliente senza recapito sono due cose
+    diverse, e la pagina Messaggi le conta separate.
     """
     cfg = await _get_config(db)
     with invio("messaggio_manuale", client_id=client.id):
         return await _personalizzato(cfg, client, subject, body, channel)
 
 
-async def _personalizzato(cfg, client, subject, body, channel) -> tuple[bool, bool]:
-    email_ok = False
-    wa_ok = False
+async def _personalizzato(cfg, client, subject, body, channel) -> tuple[Optional[bool], Optional[bool]]:
+    email_ok = None
+    wa_ok = None
 
     if channel in ("email", "both") and client.email:
         try:
             await email_util.send_custom_message(client, subject, body)
             email_ok = True
         except Exception:
+            email_ok = False
             _fallita("messaggio_manuale", "email", id_cliente=client.id)
 
     if channel in ("whatsapp", "both") and _wa_enabled(cfg) and client.phone:
@@ -365,6 +369,7 @@ async def _personalizzato(cfg, client, subject, body, channel) -> tuple[bool, bo
             await wa_util.send_custom_message_wa(client, body)
             wa_ok = True
         except Exception:
+            wa_ok = False
             _fallita("messaggio_manuale", "whatsapp", id_cliente=client.id)
 
     return email_ok, wa_ok

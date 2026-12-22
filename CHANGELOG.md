@@ -8,6 +8,14 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.17.2] — 2026-12-22
+
+### Correzioni
+
+- i messaggi a molte clienti partono una volta sola, con conferma e avanzamento
+- alla registrazione valgono i dati di chi conferma il codice, e una scheda eliminata non torna in uso
+- il portale non propone più orari già occupati da impegni fuori dalla mezz'ora
+
 ## [1.17.1] — 2026-12-22
 
 ### Correzioni

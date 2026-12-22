@@ -4,7 +4,8 @@ Idempotent: safe to run multiple times. No drops.
 
 Set SEED_DEMO=true to also populate demo data (services, collaborators,
 clients, appointments, products, expenses) ONCE. Idempotent: skips if
-data already exists. Remove the env var after first successful run.
+data already exists. Only in development: the demo accounts have passwords
+anyone can read in this public repository, so elsewhere the flag is ignored.
 
 Usage: python bootstrap.py
 """
@@ -260,6 +261,11 @@ async def bootstrap():
     admin_email = os.getenv("ADMIN_EMAIL", "admin@newstylair.it")
     admin_password = os.getenv("ADMIN_PASSWORD")
     seed_flag = os.getenv("SEED_DEMO", "").lower() in ("true", "1", "yes")
+    # Ignorato e non rifiutato: questo script gira a ogni avvio, e fermarlo
+    # vorrebbe dire tenere giù il servizio per una variabile di troppo.
+    if seed_flag and os.getenv("APP_ENV", "development") not in ("development", "test"):
+        print("! SEED_DEMO ignorato: gli account demo hanno password pubbliche, valgono solo in sviluppo")
+        seed_flag = False
 
     # This script runs on every boot (see the backend start command in .railway/railway.ts), and it
     # creates the admin whenever ADMIN_EMAIL does not already exist. The old

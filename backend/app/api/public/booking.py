@@ -41,6 +41,10 @@ MAX_CALENDAR_DAYS = 62
 # the attacker if it can reach the whole calendar.
 MAX_PENDING_PER_CLIENT = 3
 
+# Più di quanti ne faccia chiunque in una visita: ogni servizio è una query, e
+# l'elenco lo scrive il browser.
+MAX_SERVIZI = 20
+
 
 class DayAvailability(BaseModel):
     """Free slots on one day — 0 means closed, fully booked or out of window."""
@@ -213,6 +217,12 @@ async def _bookable_collaborator(
     return collab
 
 
+def _prenotabile(servizio: Optional[Service]) -> bool:
+    """Eliminare un servizio lo disattiva e basta: `bookable_online` resta
+    com'era, quindi guardare solo quello lo lascia prenotabile."""
+    return servizio is not None and servizio.is_active and servizio.bookable_online
+
+
 async def _servizi_richiesti(
     db: AsyncSession, service_id: Optional[int], service_ids: Optional[List[int]]
 ) -> List[Service]:
@@ -234,7 +244,7 @@ async def _servizi_richiesti(
     servizi = []
     for sid in ids:
         s = trovati.get(sid)
-        if not s or not s.bookable_online:
+        if not _prenotabile(s):
             raise HTTPException(
                 status_code=404, detail="Servizio non trovato o non prenotabile online"
             )
@@ -363,12 +373,26 @@ async def valida_prenotazione(
         raise HTTPException(status_code=403, detail="Prenotazione online disabilitata")
 
     # Validate services
+    #
+    # Senza servizi la durata è zero, e un appuntamento di zero minuti sta
+    # anche sopra uno già preso. Il controllo è qui e non nello schema, che è
+    # quello del gestionale: il salone un appuntamento senza servizi può farlo.
+    if not service_ids:
+        raise HTTPException(status_code=422, detail="Scegli almeno un servizio")
+    if len(service_ids) > MAX_SERVIZI:
+        raise HTTPException(status_code=422, detail="Troppi servizi in una sola prenotazione")
     services = []
     for sid in service_ids:
         r = await db.execute(select(Service).where(Service.id == sid))
         svc = r.scalar_one_or_none()
-        if not svc or not svc.bookable_online:
-            raise HTTPException(status_code=400, detail=f"Servizio {sid} non prenotabile online")
+        if not _prenotabile(svc):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"«{svc.name}» non si può più prenotare online. Scegli un altro servizio."
+                    if svc else "Uno dei servizi scelti non esiste più. Scegline un altro."
+                ),
+            )
         services.append(svc)
 
     await _bookable_collaborator(db, collaborator_id, service_ids)
@@ -704,7 +728,7 @@ async def join_waitlist(
         raise HTTPException(status_code=400, detail="Profilo cliente non trovato")
 
     service = await db.get(Service, payload.service_id)
-    if not service or not service.bookable_online:
+    if not _prenotabile(service):
         raise HTTPException(status_code=404, detail="Servizio non trovato o non prenotabile online")
 
     if payload.collaborator_id:

@@ -177,6 +177,9 @@ async def send_custom_message(client, subject: str, body: str) -> None:
         log.info("cliente senza email: messaggio non inviato",
                  extra={"id_cliente": client.id})
         return
+    # `{nome}` lo suggerisce la pagina Messaggi, per tutti e due i canali.
+    subject = subject.replace("{nome}", client.first_name)
+    body = body.replace("{nome}", client.first_name)
     # Escaped first, then newlines become breaks: staff write plain text in the
     # Messaggi page, so the line breaks are the only markup they mean to send.
     html_body = f"""

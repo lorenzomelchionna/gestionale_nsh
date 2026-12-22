@@ -208,18 +208,23 @@ async def get_available_slots(
     )
     absences = absence_result.scalars().all()
 
-    # Un unico insieme di minuti occupati, alimentato sia dai permessi a ore
-    # sia dagli appuntamenti: per chi cerca uno slot libero le due cose sono
-    # lo stesso ostacolo.
-    booked_minutes: set[int] = set()
+    # Un unico elenco di tratti occupati `[da, a)`, alimentato sia dai permessi
+    # a ore sia dagli appuntamenti: per chi cerca uno slot libero le due cose
+    # sono lo stesso ostacolo.
+    #
+    # Tratti e non minuti di partenza. Fino al 2026-12-22 qui c'era l'insieme
+    # degli inizi (10:45, 11:15, …) confrontato con gli inizi della griglia:
+    # un appuntamento o un permesso fuori dalla mezz'ora non coincideva con
+    # nessuno slot e il portale vendeva quell'ora un'altra volta. Bastava
+    # «Termina prima», o un appuntamento trascinato in coda a un altro.
+    occupati: List[tuple[int, int]] = []
     for ab in absences:
         if ab.start_time is None or ab.end_time is None:
             return []  # Giornata intera: non resta niente da calcolare.
-        cur = ab.start_time.hour * 60 + ab.start_time.minute
-        fine = ab.end_time.hour * 60 + ab.end_time.minute
-        while cur < fine:
-            booked_minutes.add(cur)
-            cur += slot_minutes
+        occupati.append((
+            ab.start_time.hour * 60 + ab.start_time.minute,
+            ab.end_time.hour * 60 + ab.end_time.minute,
+        ))
 
     # 4. Appuntamenti del giorno. I servizi servono per sapere quali slot
     #    impegnano davvero il collaboratore e quali sono posa.
@@ -269,12 +274,10 @@ async def get_available_slots(
         durata_servizi = sum(s.duration_slots or 1 for s in servizi) * slot_minutes
         if servizi and durata_servizi == span_minutes:
             for off in busy_slot_offsets(servizi):
-                booked_minutes.add(start_min + off * slot_minutes)
+                inizio = start_min + off * slot_minutes
+                occupati.append((inizio, inizio + slot_minutes))
         else:
-            cur = start_min
-            while cur < end_min:
-                booked_minutes.add(cur)
-                cur += slot_minutes
+            occupati.append((start_min, end_min))
 
     # 5. Generate all possible start slots within working hours
     now_utc = datetime.now(timezone.utc)
@@ -297,9 +300,10 @@ async def get_available_slots(
         # due: con turno spezzato 09–13 e 15–19, un colore da due ore non può
         # cominciare alle 12 e proseguire dopo pranzo.
         while slot_start + duration_slots * slot_minutes <= work_end:
-            all_free = all(
-                (slot_start + i * slot_minutes) not in booked_minutes
+            all_free = not any(
+                da < slot_start + (i + 1) * slot_minutes and slot_start + i * slot_minutes < a
                 for i in needed
+                for da, a in occupati
             )
             if all_free:
                 # `istante()` e non `tzinfo=utc`: `slot_start` è un'ora di

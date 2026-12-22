@@ -284,7 +284,6 @@ export interface BookingConfig {
   min_advance_hours: number
   max_advance_days: number
   min_cancel_hours: number
-  slot_duration_minutes: number
   closed_weekdays: number[]
   closed_dates: ChiusuraSalone[]
   whatsapp_enabled: boolean

@@ -9,12 +9,12 @@ import {
 } from '@/services/api'
 import type { AppSession, TeamMember } from '@/types'
 import { useAuthStore } from '@/store/authStore'
+import CambiaPasswordSheet from '@/components/CambiaPasswordSheet'
+import { MIN_PASSWORD_STAFF } from '@/config/password'
 import Sheet from '@/components/ui/Sheet'
 import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
 import { Toggle } from './ServicesPage'
 import clsx from 'clsx'
-
-const MIN_PASSWORD = 12
 
 export default function TeamPage() {
   const qc = useQueryClient()
@@ -118,7 +118,10 @@ export default function TeamPage() {
         <PhonesSheet member={phonesOf} onClose={() => setPhonesOf(null)} />
       )}
       {showOwnPassword && (
-        <OwnPasswordSheet onClose={() => setShowOwnPassword(false)} />
+        <CambiaPasswordSheet
+          minimo={MIN_PASSWORD_STAFF} salva={changeOwnPassword}
+          onClose={() => setShowOwnPassword(false)}
+        />
       )}
     </div>
   )
@@ -267,7 +270,7 @@ function CreateMemberSheet({ onClose, onDone }: { onClose: () => void; onDone: (
     onSuccess: () => { onDone(); onClose() },
   })
 
-  const tooShort = form.password.length > 0 && form.password.length < MIN_PASSWORD
+  const tooShort = form.password.length > 0 && form.password.length < MIN_PASSWORD_STAFF
 
   return (
     <Sheet
@@ -305,13 +308,13 @@ function CreateMemberSheet({ onClose, onDone }: { onClose: () => void; onDone: (
         <div>
           <label className="label">Password *</label>
           <input
-            className="input" type="text" required minLength={MIN_PASSWORD}
+            className="input" type="text" required minLength={MIN_PASSWORD_STAFF}
             value={form.password}
             onChange={e => setForm({ ...form, password: e.target.value })}
           />
           <p className={clsx('text-xs mt-1.5', tooShort ? 'text-danger' : 'text-muted-foreground')}>
-            Almeno {MIN_PASSWORD} caratteri. Comunicala di persona: chi la riceve
-            potrà cambiarla da solo dopo il primo accesso.
+            Almeno {MIN_PASSWORD_STAFF} caratteri. Comunicala di persona: chi la riceve
+            potrà cambiarla da «Cambia password», in fondo al menu.
           </p>
         </div>
 
@@ -358,7 +361,7 @@ function ResetPasswordSheet({ member, onClose }: { member: TeamMember; onClose: 
     onSuccess: () => setDone(true),
   })
 
-  const tooShort = password.length > 0 && password.length < MIN_PASSWORD
+  const tooShort = password.length > 0 && password.length < MIN_PASSWORD_STAFF
 
   return (
     <Sheet
@@ -397,13 +400,13 @@ function ResetPasswordSheet({ member, onClose }: { member: TeamMember; onClose: 
           <div>
             <label className="label">Nuova password *</label>
             <input
-              className="input" type="text" required minLength={MIN_PASSWORD}
+              className="input" type="text" required minLength={MIN_PASSWORD_STAFF}
               value={password}
               onChange={e => setPassword(e.target.value)}
               autoFocus
             />
             <p className={clsx('text-xs mt-1.5', tooShort ? 'text-danger' : 'text-muted-foreground')}>
-              Almeno {MIN_PASSWORD} caratteri.
+              Almeno {MIN_PASSWORD_STAFF} caratteri.
             </p>
           </div>
           {mut.isError && (
@@ -521,95 +524,5 @@ function PhoneFacts({ phone: p }: { phone: AppSession }) {
         {p.versione_app && ` · app ${p.versione_app}`}
       </span>
     </span>
-  )
-}
-
-function OwnPasswordSheet({ onClose }: { onClose: () => void }) {
-  const [form, setForm] = useState({ current: '', next: '', confirm: '' })
-  const [done, setDone] = useState(false)
-
-  const mut = useMutation({
-    mutationFn: () => changeOwnPassword(form.current, form.next),
-    onSuccess: () => setDone(true),
-  })
-
-  const tooShort = form.next.length > 0 && form.next.length < MIN_PASSWORD
-  const mismatch = form.confirm.length > 0 && form.next !== form.confirm
-  const canSubmit = form.current && form.next.length >= MIN_PASSWORD && form.next === form.confirm
-
-  return (
-    <Sheet
-      onClose={onClose}
-      title="Cambia la mia password"
-      size="sm"
-      footer={
-        done ? (
-          <button onClick={onClose} className="btn-primary btn-sm">Chiudi</button>
-        ) : (
-          <>
-            <button type="button" onClick={onClose} className="btn-secondary btn-sm">Annulla</button>
-            <button
-              type="submit" form="own-password-form"
-              disabled={mut.isPending || !canSubmit}
-              className="btn-primary btn-sm"
-            >
-              {mut.isPending ? 'Salvataggio...' : 'Cambia password'}
-            </button>
-          </>
-        )
-      }
-    >
-      {done ? (
-        <div className="flex items-start gap-2.5 text-[13px] bg-primary/10 text-primary-dark dark:text-primary px-3 py-2.5">
-          <Check className="w-4 h-4 shrink-0 mt-0.5" />
-          <p>Password aggiornata. Resti collegato su questo dispositivo.</p>
-        </div>
-      ) : (
-        <form
-          id="own-password-form"
-          onSubmit={e => { e.preventDefault(); mut.mutate() }}
-          className="space-y-4"
-        >
-          <div>
-            <label className="label">Password attuale *</label>
-            <input
-              className="input" type="password" autoComplete="current-password" required
-              value={form.current}
-              onChange={e => setForm({ ...form, current: e.target.value })}
-            />
-          </div>
-          <div>
-            <label className="label">Nuova password *</label>
-            <input
-              className="input" type="password" autoComplete="new-password"
-              required minLength={MIN_PASSWORD}
-              value={form.next}
-              onChange={e => setForm({ ...form, next: e.target.value })}
-            />
-            <p className={clsx('text-xs mt-1.5', tooShort ? 'text-danger' : 'text-muted-foreground')}>
-              Almeno {MIN_PASSWORD} caratteri.
-            </p>
-          </div>
-          <div>
-            <label className="label">Ripeti la nuova password *</label>
-            <input
-              className="input" type="password" autoComplete="new-password" required
-              value={form.confirm}
-              onChange={e => setForm({ ...form, confirm: e.target.value })}
-            />
-            {mismatch && (
-              <p className="text-xs text-danger mt-1.5">Le due password non coincidono.</p>
-            )}
-          </div>
-
-          {mut.isError && (
-            <p role="alert" className="flex items-start gap-2 text-[13px] text-danger bg-danger/10 px-3 py-2.5">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              {errorText(mut.error)}
-            </p>
-          )}
-        </form>
-      )}
-    </Sheet>
   )
 }

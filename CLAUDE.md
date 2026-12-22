@@ -136,6 +136,7 @@ sviluppo. Per puntare altrove: `TEST_DATABASE_URL=postgresql+asyncpg://...`.
 | `tests/test_appointments.py` | Macchina a stati degli appuntamenti e disponibilità: annullato/rifiutato devono liberare lo slot. |
 | `tests/test_app.py`, `tests/test_push.py` | Sessioni dell'app (chiusura da lontano, rinnovo, confine col sito) e notifiche ai telefoni. |
 | `tests/test_contratto_app.py` | Che il server non tolga niente alle app già installate. |
+| `tests/test_sessioni_sito.py` | Che cambiare o reimpostare la password butti fuori anche i browser, non solo i telefoni. |
 | `tests/test_invii_massa.py` | Che un messaggio a molte clienti arrivi una volta sola a ognuna, anche se il worker si ferma a metà o si preme «Invia» due volte. |
 | `tests/test_logging.py` | Che nei log non finiscano password, token e codici, e che la riga del registro accessi dica **chi** ha fatto la richiesta. Senza quel campo il registro è un elenco di URL. |
 
@@ -346,6 +347,16 @@ codice quel campo si chiama `stato`.
 - Due flussi auth separati: admin (`/login`) e cliente (`/booking/login`)
 - JWT: access token 30 min, refresh token 7 giorni
 
+- **Cambiare password chiude tutte le sessioni**, sito compreso: i token del
+  sito portano `v`, che deve essere uguale a `versione_sessioni` dell'account.
+  La aumenta `sessioni_app.chiudi_tutte`: chi scrive un nuovo modo di cambiare
+  password o spegnere un accesso deve chiamarla.
+- **Email sempre minuscole**: `Email` (`utils/posta.py`) negli schemi e
+  `@validates` sui modelli. Con SQL diretto il minuscolo va messo a mano.
+- **Le rotte che controllano una password all'accesso** usano
+  `@limite_accesso` (`rate_limit.py`): un conto solo per tutte, per IP e per
+  account.
+
 ### App per telefono
 
 Il codice dell'app sta in un altro repository (privato). Qui c'è quello che
@@ -354,8 +365,8 @@ le stesse rotte del sito.
 
 - **Sessioni in tabella** (`sessioni_app`, `services/sessioni_app.py`): il
   token dell'app porta `sid` e viene controllato a ogni richiesta, quindi
-  chiudere una sessione vale subito. I token del sito non hanno `sid` e
-  restano com'erano. 90 giorni da app installata, 30 da browser, e ripartono
+  chiudere una sessione vale subito. I token del sito non hanno `sid`: si
+  chiudono tutti insieme (vedi sopra). 90 giorni da app installata, 30 da browser, e ripartono
   a ogni uso. Cambiare password chiude gli altri telefoni.
 - **Notifiche** (`services/push.py`): Expo per Android, web push per iPhone.
   Spente finché mancano le chiavi. Mai nomi di clienti o testi nei messaggi.

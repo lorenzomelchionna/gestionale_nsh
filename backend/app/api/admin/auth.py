@@ -8,18 +8,19 @@ from app.audit import (
 )
 from app.database import get_db
 from app.logging_config import maschera_email
-from app.rate_limit import limiter
+from app.rate_limit import limite_accesso
 from app.models.user import User
 from app.schemas.user import UserLogin, UserOut
 from app.schemas.common import TokenResponse, MessageResponse
-from app.utils.auth import verify_password, create_access_token, create_refresh_token, decode_token
+from app.utils.auth import decode_token, verify_password
+from app.services.sessioni_sito import token_per, versione_valida
 from app.dependencies import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Admin Auth"])
 
 
 @router.post("/login", response_model=TokenResponse)
-@limiter.limit("10/minute")
+@limite_accesso
 async def login(
     request: Request, payload: UserLogin, db: Annotated[AsyncSession, Depends(get_db)]
 ):
@@ -39,9 +40,7 @@ async def login(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account disabilitato")
 
     login_riuscito(tipo="staff", id_account=user.id, email=user.email)
-    access = create_access_token(user.id, {"role": user.role})
-    refresh = create_refresh_token(user.id, {"role": user.role})
-    return TokenResponse(access_token=access, refresh_token=refresh)
+    return token_per(user)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -68,10 +67,11 @@ async def refresh_token(payload: dict, db: Annotated[AsyncSession, Depends(get_d
     if not user or not user.is_active:
         evento(TOKEN_RIFIUTATO, motivo="utente_assente_o_disattivato", punto="scambio_refresh")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utente non trovato")
+    if not versione_valida(data, user):
+        evento(TOKEN_RIFIUTATO, motivo="sessione_sito_chiusa", punto="scambio_refresh")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessione chiusa")
 
-    access = create_access_token(user.id, {"role": user.role})
-    refresh = create_refresh_token(user.id, {"role": user.role})
-    return TokenResponse(access_token=access, refresh_token=refresh)
+    return token_per(user)
 
 
 @router.get("/me", response_model=UserOut)

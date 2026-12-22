@@ -12,7 +12,7 @@ out of its own management area:
 """
 from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,8 +25,10 @@ from app.schemas.user import (
     PasswordChange, PasswordReset, UserCreate, UserUpdate, UserWithCollaborator,
 )
 from app.schemas.app import IdRiga, SessioneOut
-from app.services import sessioni_app
-from app.utils.auth import hash_password, verify_password
+from app.rate_limit import limiter
+from app.schemas.common import TokenResponse
+from app.services import cambio_password, sessioni_app
+from app.utils.auth import hash_password
 
 router = APIRouter(prefix="/team", tags=["Team"])
 
@@ -179,31 +181,23 @@ async def reset_password(
     await db.commit()
 
 
-@router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/me/password", response_model=Optional[TokenResponse])
+@limiter.limit("10/minute")
 async def change_own_password(
+    request: Request,
     payload: PasswordChange,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """
-    Any staff member changes their own password.
+    """Any staff member changes their own password.
 
-    Guarded by the current password so a walk-up on an unlocked screen cannot
-    silently take the account over.
+    Every other browser and phone is signed out; the caller gets new tokens
+    and stays in.
     """
-    if not await verify_password(payload.current_password, current_user.password_hash):
-        raise HTTPException(status_code=400, detail="Password attuale non corretta")
-    if payload.new_password == payload.current_password:
-        raise HTTPException(
-            status_code=400, detail="La nuova password deve essere diversa da quella attuale"
-        )
-    current_user.password_hash = await hash_password(payload.new_password)
-    # Fuori gli altri telefoni, non quello da cui la si sta cambiando.
-    questa = sessione_corrente.get()
-    await sessioni_app.chiudi_tutte(
-        db, current_user, "password_cambiata", tranne=questa.id if questa else None
+    return await cambio_password.cambia(
+        db, current_user, payload.current_password, payload.new_password,
+        questa=sessione_corrente.get(),
     )
-    await db.commit()
 
 
 @router.get("/{user_id}/app-sessions", response_model=List[SessioneOut])

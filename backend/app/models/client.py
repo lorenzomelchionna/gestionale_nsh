@@ -1,8 +1,10 @@
 from datetime import datetime, date
 from typing import Optional, List  # List kept for relationships
-from sqlalchemy import String, Boolean, DateTime, Date, Text, Integer, ForeignKey, func
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import String, Boolean, DateTime, Date, Text, Integer, ForeignKey, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.database import Base
+from app.utils.posta import normalizza_email
 
 
 class ClientAccount(Base):
@@ -13,6 +15,11 @@ class ClientAccount(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Entra nei token del sito: aumentarla li fa smettere di valere tutti.
+    # Vedi `services/sessioni_sito.py`.
+    versione_sessioni: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     reset_token: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     reset_token_expires: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -44,6 +51,10 @@ class ClientAccount(Base):
 
     # One ClientAccount -> one Client
     client: Mapped[Optional["Client"]] = relationship("Client", back_populates="account", uselist=False)
+
+    @validates("email")
+    def _email_minuscola(self, _campo, valore):
+        return normalizza_email(valore)
 
 
 class Client(Base):
@@ -78,6 +89,10 @@ class Client(Base):
     payments: Mapped[List["Payment"]] = relationship("Payment", back_populates="client")
     waitlist_entries: Mapped[List["WaitlistEntry"]] = relationship("WaitlistEntry", back_populates="client", cascade="all, delete-orphan")
 
+    @validates("email")
+    def _email_minuscola(self, _campo, valore):
+        return normalizza_email(valore)
+
 
 def scheda_in_uso():
     """Le schede che il gestionale tratta come clienti (condizione SQL).
@@ -109,3 +124,16 @@ def scheda_in_uso():
         ),
     )
 
+
+async def scheda_eliminata(db: AsyncSession, account: ClientAccount) -> bool:
+    """Il salone ha eliminato la scheda di questo account.
+
+    Si guarda la scheda invece di spegnere anche l'account: ripristinandola la
+    cliente rientra da sola, e un account spento per un altro motivo resta
+    spento.
+    """
+    return (await db.execute(
+        select(Client.id)
+        .where(Client.account_id == account.id, Client.is_active == False)  # noqa: E712
+        .limit(1)
+    )).first() is not None

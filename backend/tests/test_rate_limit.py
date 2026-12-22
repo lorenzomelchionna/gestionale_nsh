@@ -13,7 +13,7 @@ conftest): qui si riaccendono, perché sono la cosa da verificare.
 import pytest
 import pytest_asyncio
 
-from tests.conftest import ADMIN_PASSWORD, auth
+from tests.conftest import ADMIN_PASSWORD, COLLAB_PASSWORD, auth
 
 pytestmark = pytest.mark.asyncio
 
@@ -107,11 +107,54 @@ class TestLogin:
         assert bloccato.status_code == 429
 
 
+PORTE = (
+    "/api/auth/login", "/api/admin/auth/login", "/api/public/auth/login", "/api/app/auth/login",
+)
+
+
+class TestUnContoSolo:
+    """Le quattro porte aprono gli stessi account."""
+
+    async def _prova(self, client, porta, email, ip, password="sbagliata"):
+        return (await client.post(
+            porta, headers={"X-Envoy-External-Address": ip},
+            json={"email": email, "password": password, "piattaforma": "web"},
+        )).status_code
+
+    async def test_per_ip_girando_le_porte(self, client):
+        """Dieci in tutto, non dieci per porta. Email diverse: conta l'IP."""
+        stati = [
+            await self._prova(client, PORTE[n % 4], f"nessuno{n}@example.it", "203.0.113.5")
+            for n in range(11)
+        ]
+        assert stati == [401] * 10 + [429]
+
+    async def test_per_account_da_molti_ip(self, client, admin_user):
+        stati = [
+            await self._prova(client, PORTE[n % 4], admin_user.email, f"203.0.113.{n}")
+            for n in range(10)
+        ]
+        assert stati == [401] * 10
+        assert await self._prova(
+            client, "/api/auth/login", admin_user.email.upper(), "203.0.113.200", ADMIN_PASSWORD
+        ) == 429
+
+    async def test_chi_e_gia_dentro_ci_resta(self, client, admin_user, admin_tokens):
+        for n in range(11):
+            await self._prova(client, PORTE[0], admin_user.email, f"203.0.113.{n}")
+        assert (await client.get("/api/admin/auth/me", headers=auth(admin_tokens))).status_code == 200
+        r = await client.post(
+            "/api/admin/auth/refresh", json={"refresh_token": admin_tokens["refresh_token"]}
+        )
+        assert r.status_code == 200
+
+
 class TestChiConta:
-    async def test_due_indirizzi_diversi_hanno_budget_separati(self, client, admin_user):
-        """Il conteggio è per chiamante. Se fosse globale, chi insiste
-        bloccherebbe il salone — cioè l'attacco riuscirebbe lo stesso, solo per
-        una strada diversa."""
+    async def test_due_indirizzi_diversi_hanno_budget_separati(
+        self, client, admin_user, collaborator_user
+    ):
+        """Chi insiste su un account non blocca gli altri del salone. Quello
+        preso di mira invece sì, da qualunque IP: è il tetto per account."""
         for _ in range(10):
             await client.post(
                 "/api/admin/auth/login",
@@ -128,7 +171,7 @@ class TestChiConta:
         altro = await client.post(
             "/api/admin/auth/login",
             headers={"X-Forwarded-For": "203.0.113.99"},
-            json={"email": admin_user.email, "password": ADMIN_PASSWORD},
+            json={"email": collaborator_user.email, "password": COLLAB_PASSWORD},
         )
         assert altro.status_code == 200, "un altro IP non deve pagare per il primo"
 

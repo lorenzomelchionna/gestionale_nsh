@@ -167,7 +167,7 @@ class TestCosaSiUnisce:
         await db.refresh(scheda_salone)
 
         assert scheda_salone.phone == "+393339998887", "il buco non è stato riempito"
-        assert scheda_salone.email == "Giulia.Bianchi@example.com", (
+        assert scheda_salone.email == "giulia.bianchi@example.com", (
             "l'email della scheda che resta è stata sovrascritta"
         )
 

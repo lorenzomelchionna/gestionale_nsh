@@ -187,6 +187,13 @@ export const createClient = (data: Partial<Client>) =>
 export const updateClient = (id: number, data: Partial<Client>) =>
   api.put<Client>(`/admin/clients/${id}`, data).then(r => r.data)
 
+/** Le schede eliminate, per ripristinarle. */
+export const getDeletedClients = (params?: { page?: number; search?: string }) =>
+  api.get<PaginatedResponse<Client>>('/admin/clients/deleted', { params }).then(r => r.data)
+
+export const restoreClient = (id: number) =>
+  api.post<Client>(`/admin/clients/${id}/restore`).then(r => r.data)
+
 /** Soft delete: the record leaves every list, its history stays. */
 export const deleteClient = (id: number) =>
   api.delete(`/admin/clients/${id}`)
@@ -554,7 +561,9 @@ export const resetTeamPassword = (id: number, new_password: string) =>
   api.post(`/admin/team/${id}/reset-password`, { new_password }).then(r => r.data)
 
 export const changeOwnPassword = (current_password: string, new_password: string) =>
-  api.post('/admin/team/me/password', { current_password, new_password }).then(r => r.data)
+  api.post<TokenResponse>('/admin/team/me/password', { current_password, new_password })
+    // I token di prima non valgono più, nemmeno qui.
+    .then(r => { setTokens(r.data) })
 
 /** I telefoni con l'app collegata all'account di questa persona. */
 export const getAppSessions = (userId: number) =>

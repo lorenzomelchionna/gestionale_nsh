@@ -171,7 +171,7 @@ class TestOwnPasswordChange:
             headers=auth(collab_tokens),
             json={"current_password": COLLAB_PASSWORD, "new_password": GOOD_PASSWORD},
         )
-        assert resp.status_code == 204
+        assert resp.status_code == 200
 
         old = await client.post(
             "/api/admin/auth/login",

@@ -14,10 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import LOGIN_BLOCCATO, evento, login_fallito, login_riuscito
 from app.logging_config import maschera_email
-from app.models.client import ClientAccount
+from app.models.client import ClientAccount, scheda_eliminata
 from app.models.user import User
 from app.services import phone_verification
 from app.utils.auth import verify_password
+
+# Detto solo a chi ha scritto la password giusta. Senza, entrava e a ogni
+# prenotazione leggeva «Profilo cliente non trovato», senza sapere che fare.
+SCHEDA_ELIMINATA = "La tua scheda non è più attiva. Contatta il salone per riattivarla."
 
 
 async def riconosci(
@@ -84,6 +88,12 @@ async def riconosci(
                 "detail": "Numero di telefono non ancora verificato. Inserisci il codice che ti abbiamo inviato su WhatsApp.",
                 "phone": await phone_verification.numero_in_verifica(db, account),
             })
+        if await scheda_eliminata(db, account):
+            evento(
+                LOGIN_BLOCCATO, tipo="client", id_account=account.id,
+                email=maschera_email(account.email), motivo="scheda_eliminata",
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SCHEDA_ELIMINATA)
         login_riuscito(tipo="client", id_account=account.id, email=account.email)
         return account
 

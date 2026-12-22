@@ -5,8 +5,8 @@ Due token, come sul sito, ma solo quello corto è firmato:
 - **access**: un JWT da mezz'ora, uguale a quelli del sito più due campi,
   `sid` (la riga) e `giro` (quante volte è stata rinnovata). Chi ha `sid`
   viene controllato in tabella a ogni richiesta: chiudere la sessione ha
-  effetto subito, non alla scadenza. I token del sito non hanno `sid` e
-  continuano come prima.
+  effetto subito, non alla scadenza. I token del sito non hanno `sid`: si
+  chiudono tutti insieme (`services/sessioni_sito.py`).
 - **refresh**: `<id riga>.<giro>.<32 byte casuali>.<firma>`. Non è un JWT,
   quindi non si può scambiare sulle rotte di rinnovo del sito, e in tabella c'è
   solo l'impronta. A farlo valere è l'impronta; la firma serve a riconoscere un
@@ -33,10 +33,11 @@ from typing import Optional, Union
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.audit import evento
 from app.config import settings
-from app.models.client import ClientAccount
+from app.models.client import ClientAccount, scheda_eliminata
 from app.models.sessione_app import SessioneApp
 from app.models.user import User
 from app.utils.auth import create_access_token
@@ -198,6 +199,8 @@ async def rinnova(
         soggetto = await db.get(ClientAccount, sessione.client_account_id)
     if soggetto is None or not soggetto.is_active:
         return None
+    if isinstance(soggetto, ClientAccount) and await scheda_eliminata(db, soggetto):
+        return None
 
     nuovo = secrets.token_urlsafe(32)
     adesso = _adesso()
@@ -273,10 +276,22 @@ async def chiudi_una(
 async def chiudi_tutte(
     db: AsyncSession, soggetto: Soggetto, motivo: str, *, tranne: Optional[int] = None
 ) -> int:
-    """Password cambiata o account spento: fuori tutti i telefoni.
+    """Password cambiata o account spento: fuori tutti, telefoni e browser.
 
-    È quello che ci si aspetta cambiando password dopo aver perso il telefono.
+    È quello che ci si aspetta cambiando password dopo aver perso il telefono
+    o lasciato aperto un computer. Dal sito si esce tutti insieme, compreso
+    chi sta chiedendo il cambio: deve ricevere token nuovi.
     """
+    tabella = type(soggetto)
+    # La somma la fa il database: due cambi insieme letti da qui darebbero lo
+    # stesso numero, e i token emessi in mezzo resterebbero buoni.
+    versione = (await db.execute(
+        update(tabella).where(tabella.id == soggetto.id)
+        .values(versione_sessioni=tabella.versione_sessioni + 1)
+        .returning(tabella.versione_sessioni)
+        .execution_options(synchronize_session=False)
+    )).scalar_one()
+    set_committed_value(soggetto, "versione_sessioni", versione)
     chiuse = 0
     for sessione in await elenco(db, soggetto):
         if sessione.id != tranne:

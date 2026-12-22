@@ -1,15 +1,16 @@
 from datetime import datetime, date
 from typing import Optional
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.utils.phone import to_e164
+from app.utils.posta import Email
 
 
 class ClientBase(BaseModel):
     first_name: str
     last_name: str
     phone: Optional[str] = None
-    email: Optional[EmailStr] = None
+    email: Optional[Email] = None
     birth_date: Optional[date] = None
     notes: Optional[str] = None
 
@@ -98,7 +99,7 @@ class ClientRegister(BaseModel):
     first_name: str
     last_name: str
     phone: str
-    email: EmailStr
+    email: Email
     password: str = Field(min_length=MIN_CLIENT_PASSWORD)
     # Asked for at sign-up rather than left to be filled in later: the birthday
     # greeting only reaches people whose date is on file, and a field the form
@@ -126,13 +127,13 @@ class ClientAccountOut(BaseModel):
 
 
 class ClientLoginRequest(BaseModel):
-    email: EmailStr
+    email: Email
     password: str
 
 
 class VerificationRequired(BaseModel):
     """Registration's answer: an account exists, but it has no session yet."""
-    email: EmailStr
+    email: Email
     verification_required: bool = True
     # False when the code could not be mailed. The account still exists and a
     # resend can recover it, but the caller must not be told to check an inbox
@@ -162,7 +163,7 @@ class DatiRegistrazione(BaseModel):
 
 
 class EmailVerification(BaseModel):
-    email: EmailStr
+    email: Email
     code: str
     # Facoltativo: le app già installate e le pagine già aperte non lo mandano.
     dati: Optional[DatiRegistrazione] = None
@@ -195,7 +196,7 @@ class PhoneChange(BaseModel):
     per registrarsi o per entrare. È anche ciò che impedisce a chi conosce
     solo l'indirizzo di dirottare i codici su un numero suo.
     """
-    email: EmailStr
+    email: Email
     password: str
     phone: str
 
@@ -214,7 +215,7 @@ class PhoneChangeResult(BaseModel):
 
 
 class PhoneVerification(BaseModel):
-    email: EmailStr
+    email: Email
     code: str
 
 
@@ -239,7 +240,7 @@ class PhoneResendResult(BaseModel):
 
 
 class PasswordResetRequest(BaseModel):
-    email: EmailStr
+    email: Email
 
 
 class PasswordReset(BaseModel):
@@ -247,6 +248,12 @@ class PasswordReset(BaseModel):
     # Stesso minimo della registrazione: senza, il reset sarebbe la strada
     # per aggirarlo — si registra con una password lunga e la si accorcia
     # subito dopo.
+    new_password: str = Field(min_length=MIN_CLIENT_PASSWORD)
+
+
+class ClientPasswordChange(BaseModel):
+    """La cliente cambia la sua dal portale: quella attuale prova che è lei."""
+    current_password: str
     new_password: str = Field(min_length=MIN_CLIENT_PASSWORD)
 
 

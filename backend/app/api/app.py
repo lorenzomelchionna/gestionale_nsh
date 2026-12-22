@@ -23,7 +23,7 @@ from app.models.client import Client, ClientAccount
 from app.models.collaborator import Collaborator
 from app.models.sessione_app import SessioneApp
 from app.models.user import User
-from app.rate_limit import limiter
+from app.rate_limit import limite_accesso, limiter
 from app.schemas.app import (
     AccessoApp, ChiSono, IdRiga, Iscrizione, IscrizioneWeb, RinnovoApp, SessioneMia,
     StatoApp, TokenApp, Versione,
@@ -80,7 +80,7 @@ async def _chi_sono(db: AsyncSession, persona: Union[User, ClientAccount]) -> Ch
 
 
 @router.post("/auth/login", response_model=TokenApp)
-@limiter.limit("10/minute")
+@limite_accesso
 async def app_login(request: Request, payload: AccessoApp, db: Db):
     persona = await riconosci(db, payload.email, payload.password)
     if isinstance(persona, JSONResponse):

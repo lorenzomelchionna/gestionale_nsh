@@ -9,7 +9,9 @@ from typing import Annotated, List, Literal, Optional, Union
 from urllib.parse import urlsplit
 
 from fastapi import Path
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from app.utils.posta import Email
 
 Piattaforma = Literal["android", "ios", "web"]
 # La colonna è un intero a 32 bit: oltre, il database risponde con un errore.
@@ -28,7 +30,7 @@ class StatoApp(BaseModel):
 
 
 class AccessoApp(BaseModel):
-    email: EmailStr
+    email: Email
     password: str = Field(max_length=1000)
     piattaforma: Piattaforma
     dispositivo: Optional[str] = Field(default=None, max_length=100)

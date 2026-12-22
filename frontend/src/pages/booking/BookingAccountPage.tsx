@@ -6,9 +6,11 @@ import { Link, useNavigate } from 'react-router-dom'
 import { X, Check } from 'lucide-react'
 import {
   getMyAppointments, cancelMyAppointment, acceptAlternative, rejectAlternative,
-  getMyWaitlist, leaveWaitlist,
+  getMyWaitlist, leaveWaitlist, clientChangePassword,
 } from '@/services/publicApi'
 import clsx from 'clsx'
+import CambiaPasswordSheet from '@/components/CambiaPasswordSheet'
+import { MIN_PASSWORD } from '@/config/password'
 import type { Appointment, WaitlistEntry } from '@/types'
 import { TELEFONO } from '@/config/business'
 
@@ -56,6 +58,7 @@ export default function BookingAccountPage() {
   const activeWaitlist = waitlist.filter(w => w.status === 'waiting' || w.status === 'notified')
 
   const navigate = useNavigate()
+  const [cambiaPassword, setCambiaPassword] = useState(false)
   const now = new Date()
   // Le richieste di modifica (2026-10-13) si mostrano dentro l'appuntamento
   // che cambierebbero, non come una prenotazione in più: per la cliente è
@@ -203,6 +206,22 @@ export default function BookingAccountPage() {
             ))}
           </div>
         </section>
+      )}
+
+      <section className="flex flex-col gap-3 border-t border-rule pt-5">
+        <button
+          type="button"
+          onClick={() => setCambiaPassword(true)}
+          className="self-start text-[13px] text-primary-dark hover:underline"
+        >
+          Cambia password
+        </button>
+      </section>
+      {cambiaPassword && (
+        <CambiaPasswordSheet
+          minimo={MIN_PASSWORD} salva={clientChangePassword}
+          onClose={() => setCambiaPassword(false)}
+        />
       )}
     </div>
   )

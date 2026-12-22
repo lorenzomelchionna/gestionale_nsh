@@ -253,7 +253,9 @@ class TestChiusura:
         altro = await entra(client, admin_user.email, ADMIN_PASSWORD)
         r = await client.post("/api/admin/team/me/password", headers=auth(altro), json={
             "current_password": ADMIN_PASSWORD, "new_password": "una-password-nuova"})
-        assert r.status_code == 204
+        assert r.status_code == 200
+        # Niente token del sito a un telefono: non si potrebbero chiudere da lontano.
+        assert r.json() is None
         assert (await client.get("/api/app/me", headers=auth(admin_app))).status_code == 401
         assert (await client.get("/api/app/me", headers=auth(altro))).status_code == 200
 

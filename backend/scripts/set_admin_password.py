@@ -22,11 +22,12 @@ MIN_LENGTH = 12
 
 
 async def aggiorna(conn: asyncpg.Connection, email: str, password_hash: str):
-    """Password nuova e app scollegata da ogni telefono: si usa anche dopo un
-    furto, e le sessioni dell'app si rinnovano da sole senza richiederla."""
+    """Password nuova e tutti scollegati, telefoni e browser: si usa anche dopo
+    un furto, e le sessioni si rinnovano da sole senza richiederla."""
     async with conn.transaction():
         row = await conn.fetchrow(
-            "UPDATE users SET password_hash = $2 WHERE email = $1 RETURNING id, role",
+            "UPDATE users SET password_hash = $2, versione_sessioni = versione_sessioni + 1 "
+            "WHERE email = lower($1) RETURNING id, role",
             email, password_hash,
         )
         if not row:

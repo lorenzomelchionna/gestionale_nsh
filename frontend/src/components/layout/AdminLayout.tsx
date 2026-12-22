@@ -3,15 +3,17 @@ import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   LayoutDashboard, Calendar, Users, Scissors, Package,
-  DollarSign, TrendingDown, Settings, LogOut, X,
+  DollarSign, TrendingDown, Settings, KeyRound, LogOut, X,
   UserCircle, Clock, MessageSquare, ClipboardList, ShieldCheck,
   PanelLeftClose, PanelLeft, Search, CalendarSearch, Gift, ScrollText,
 } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { useUIStore } from '@/store/uiStore'
-import { getPendingAppointments, getWaitlist } from '@/services/api'
+import { changeOwnPassword, getPendingAppointments, getWaitlist } from '@/services/api'
 import { useChatAlerts } from '@/hooks/useChatAlerts'
 import { VERSIONE } from '@/config/version'
+import { MIN_PASSWORD_STAFF } from '@/config/password'
+import CambiaPasswordSheet from '@/components/CambiaPasswordSheet'
 import { INDIRIZZO } from '@/config/business'
 import Logo from '@/components/ui/Logo'
 import { AvvisoOffline, useAgendaOffline } from '@/offline/AvvisoOffline'
@@ -101,6 +103,7 @@ export default function AdminLayout() {
   const location = useLocation()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [term, setTerm] = useState('')
+  const [cambiaPassword, setCambiaPassword] = useState(false)
 
   const isAdmin = user?.role === 'admin'
   const groups = isAdmin ? adminNav : collaboratorNav
@@ -301,6 +304,13 @@ export default function AdminLayout() {
                 <span className="block tabular-nums" title="Versione del gestionale">
                   {VERSIONE}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setCambiaPassword(true)}
+                  className="block text-primary-dark hover:underline"
+                >
+                  Cambia password
+                </button>
               </span>
             )}
             <button
@@ -454,12 +464,25 @@ export default function AdminLayout() {
                 {user?.role === 'admin' ? 'Amministratore' : 'Collaboratore'}
                 <span className="tabular-nums"> · {VERSIONE}</span>
               </span>
-              <button onClick={handleLogout} className="btn-danger-outline w-full mt-2.5">
+              <button
+                onClick={() => { setDrawerOpen(false); setCambiaPassword(true) }}
+                className="btn-secondary w-full mt-2.5"
+              >
+                <KeyRound className="w-4 h-4" /> Cambia password
+              </button>
+              <button onClick={handleLogout} className="btn-danger-outline w-full mt-1">
                 <LogOut className="w-4 h-4" /> Esci
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {cambiaPassword && (
+        <CambiaPasswordSheet
+          minimo={MIN_PASSWORD_STAFF} salva={changeOwnPassword}
+          onClose={() => setCambiaPassword(false)}
+        />
       )}
     </div>
   )

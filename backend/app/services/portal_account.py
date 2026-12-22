@@ -109,7 +109,8 @@ async def crea(db: AsyncSession, client_id: int) -> AccountCreato:
         raise PortalAccountRefused(
             "Esiste già un account con questo indirizzo. Se è una registrazione "
             "lasciata a metà, falla completare dal portale e poi unisci le due "
-            "schede; altrimenti usa un altro indirizzo."
+            "schede; se la scheda che aveva l'accesso è stata eliminata, ripristinala "
+            "da Clienti → Schede eliminate; altrimenti usa un altro indirizzo."
         )
 
     password = genera_password()

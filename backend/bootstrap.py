@@ -26,9 +26,11 @@ from app.models.payment import Payment, PaymentMethod, PaymentType
 from app.models.expense import Expense
 from app.utils.tempo import istante
 from app.utils.auth import hash_password_sync
+from app.utils.posta import normalizza_email
 
 
 async def ensure_admin(db, email, password):
+    email = normalizza_email(email)  # in tabella sono minuscole
     result = await db.execute(select(User).where(User.email == email))
     if result.scalar_one_or_none() is not None:
         # Masked like every other address in the logs: this line runs on every

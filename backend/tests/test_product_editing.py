@@ -13,6 +13,8 @@ Quello che questi test tengono fermo non è tanto che la modifica funzioni,
 quanto **cosa la modifica non deve poter fare**: due campi che sembrano
 scrivibili e non lo sono, ognuno per un motivo suo.
 """
+import asyncio
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
@@ -183,3 +185,39 @@ class TestPermessi:
 
         await db.refresh(product)
         assert float(product.sale_price) == 12.0
+
+
+class TestMovimenti:
+    """Trovato il 2026-12-22, prima di portare il magazzino nell'app."""
+
+    @pytest.mark.parametrize("tipo", ["carico", "scarico", "vendita"])
+    @pytest.mark.parametrize("quantita", [0, -5, 10_001])
+    async def test_quantita_senza_senso(self, client, db, admin_tokens, product, tipo, quantita):
+        resp = await client.post(
+            "/api/admin/products/movements", headers=auth(admin_tokens),
+            json={"product_id": product.id, "type": tipo, "quantity": quantita},
+        )
+        assert resp.status_code == 422, resp.text
+        await db.refresh(product)
+        assert product.quantity == 10
+
+    async def test_carico_e_scarico(self, client, db, admin_tokens, product):
+        for tipo, quantita, resta in (("carico", 6, 16), ("scarico", 4, 12)):
+            resp = await client.post(
+                "/api/admin/products/movements", headers=auth(admin_tokens),
+                json={"product_id": product.id, "type": tipo, "quantity": quantita},
+            )
+            assert resp.status_code == 201, resp.text
+            await db.refresh(product)
+            assert product.quantity == resta
+
+    async def test_due_insieme_contano_tutti_e_due(self, client, db, admin_tokens, product):
+        esiti = await asyncio.gather(*(
+            client.post(
+                "/api/admin/products/movements", headers=auth(admin_tokens),
+                json={"product_id": product.id, "type": "carico", "quantity": 1},
+            ) for _ in range(8)
+        ))
+        assert {r.status_code for r in esiti} == {201}
+        await db.refresh(product)
+        assert product.quantity == 18

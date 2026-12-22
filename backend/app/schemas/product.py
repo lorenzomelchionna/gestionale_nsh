@@ -85,7 +85,10 @@ class ProductOut(ProductBase):
 class ProductMovementCreate(BaseModel):
     product_id: int
     type: MovementType
-    quantity: int
+    # Il verso lo dice `type`. Fino al 2026-12-22 qui passava anche un numero
+    # negativo, e uno scarico di -5 aggiungeva cinque pezzi. Il tetto ferma un
+    # codice a barre finito per sbaglio nel campo.
+    quantity: int = Field(ge=1, le=10_000)
     notes: Optional[str] = None
     appointment_id: Optional[int] = None
 

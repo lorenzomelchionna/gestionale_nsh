@@ -4,7 +4,7 @@ import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react'
 import clsx from 'clsx'
 import { useAuthStore } from '@/store/authStore'
 import { useClientAuth } from '@/components/layout/BookingLayout'
-import { getMe, setTokens } from '@/services/api'
+import { clearTokens, getMe, setTokens } from '@/services/api'
 import Logo from '@/components/ui/Logo'
 import { INDIRIZZO, TELEFONO } from '@/config/business'
 import { VERSIONE } from '@/config/version'
@@ -14,6 +14,7 @@ import {
 } from '@/services/publicApi'
 import { telefonoLeggibile } from '@/utils/telefono'
 import { MIN_PASSWORD } from '@/config/password'
+import { statoErrore, testoErrore } from '@/utils/errori'
 
 
 /** Filtra il `next` della query prima di passarlo a `navigate()`.
@@ -41,6 +42,8 @@ type Mode = 'signin' | 'register' | 'verify' | 'verify-phone' | 'forgot'
 // Caps the date picker so a future birthday cannot be chosen at all, rather
 // than being rejected only once the form is submitted.
 const TODAY = new Date().toISOString().slice(0, 10)
+// L'anno scritto a metà (0199) è l'errore più comune in questo campo.
+const PRIMA_DATA = `${new Date().getFullYear() - 119}-01-01`
 
 const TITLES: Record<Mode, { title: string; sub: string }> = {
   signin: { title: 'Accesso riservato', sub: 'Inserisci le tue credenziali.' },
@@ -109,7 +112,13 @@ export default function LoginPage() {
       const tokens = await signIn(email, password)
       if (tokens.audience === 'staff') {
         setTokens(tokens)
-        staffLogin(tokens, await getMe())
+        try {
+          staffLogin(tokens, await getMe())
+        } catch (err) {
+          // Entrata a metà: senza questo i token resterebbero salvati.
+          clearTokens()
+          throw err
+        }
         navigate('/admin')
       } else {
         clientLogin(tokens.access_token, email, tokens.refresh_token)
@@ -117,27 +126,31 @@ export default function LoginPage() {
       }
     } catch (err) {
       const res = (err as {
-        response?: { status?: number; data?: { detail?: string; phone?: string | null } }
+        response?: { status?: number; data?: { detail?: unknown; phone?: string | null } }
       })?.response
-      const detail = res?.data?.detail ?? ''
-      const bassa = detail.toLowerCase()
+      const detail = res?.data?.detail
+      const bassa = typeof detail === 'string' ? detail.toLowerCase() : ''
       // La password era giusta, manca uno dei due passi. "telefono" prima
       // di "verificat" perché entrambi i messaggi del backend contengono
       // "verificat[o]" — un controllo solo su quello manderebbe sempre alla
       // schermata dell'email, anche quando è il telefono a mancare.
       if (res?.status === 403 && bassa.includes('telefono')) {
         setMode('verify-phone')
-        setPhoneSent(res.data?.phone ?? null)
+        setPhoneSent(res?.data?.phone ?? null)
         setNotice('Ti abbiamo mandato un codice su WhatsApp.')
         resendPhoneCode(email).catch(() => {})
       } else if (res?.status === 403 && bassa.includes('verificat')) {
         setMode('verify')
         setNotice('Ti abbiamo inviato un codice. Controlla la tua email.')
         resendVerificationCode(email).catch(() => {})
-      } else if (res?.status === 403) {
+      } else if (bassa === 'account disabilitato') {
         setError('Questo account è disattivato. Contatta il salone.')
-      } else {
+      } else if (res?.status === 401) {
         setError('Email o password non validi')
+      } else {
+        // Rete, server giù, troppi tentativi: dire «password sbagliata» la
+        // manderebbe a reimpostarne una che va benissimo.
+        setError(testoErrore(err, 'Accesso non riuscito. Riprova fra poco.'))
       }
     } finally {
       setLoading(false)
@@ -159,6 +172,11 @@ export default function LoginPage() {
       setError('Le due password non coincidono. Controlla di averle scritte uguali.')
       return
     }
+    const cifre = form.phone.replace(/\D/g, '')
+    if (cifre.length < 8 || cifre.length > 15) {
+      setError('Il numero di telefono non sembra valido. Scrivilo come 333 123 4567.')
+      return
+    }
     setLoading(true)
     try {
       const result = await clientRegister({ ...form, email, password })
@@ -177,9 +195,7 @@ export default function LoginPage() {
         )
       }
     } catch (err) {
-      const detail = (err as { response?: { data?: { detail?: string } } })
-        ?.response?.data?.detail
-      setError(detail ?? 'Errore durante la registrazione')
+      setError(testoErrore(err, 'Errore durante la registrazione'))
     } finally {
       setLoading(false)
     }
@@ -225,9 +241,7 @@ export default function LoginPage() {
         )
       }
     } catch (err) {
-      const detail = (err as { response?: { data?: { detail?: string } } })
-        ?.response?.data?.detail
-      setError(detail ?? 'Codice non valido')
+      setError(testoErrore(err, 'Codice non valido'))
     } finally {
       setLoading(false)
     }
@@ -269,9 +283,7 @@ export default function LoginPage() {
       const tokens = await verifyPhone(email, code.trim())
       finishSignIn(tokens.access_token, tokens.refresh_token)
     } catch (err) {
-      const detail = (err as { response?: { data?: { detail?: string } } })
-        ?.response?.data?.detail
-      setError(detail ?? 'Codice non valido')
+      setError(testoErrore(err, 'Codice non valido'))
     } finally {
       setLoading(false)
     }
@@ -351,9 +363,8 @@ export default function LoginPage() {
         'nella cartella Spam.'
       )
     } catch (err) {
-      const status = (err as { response?: { status?: number } })?.response?.status
       setError(
-        status === 429
+        statoErrore(err) === 429
           ? 'Hai già chiesto diversi link per questo indirizzo. Riprova fra un\'ora, oppure contatta il salone.'
           : 'Non siamo riusciti a mandare il link. Riprova fra poco o contatta il salone.'
       )
@@ -533,6 +544,7 @@ export default function LoginPage() {
                         type="date"
                         autoComplete="bday"
                         required
+                        min={PRIMA_DATA}
                         max={TODAY}
                         value={form.birth_date}
                         onChange={e => setForm({ ...form, birth_date: e.target.value })}

@@ -65,6 +65,25 @@ ROTTE: tuple[tuple[str, str], ...] = (
     ("post", "/api/admin/appointments/{appointment_id}/complete"),
     ("post", "/api/admin/appointments/{appointment_id}/checkout"),
     ("get", "/api/admin/products"),
+    # Magazzino, e vendita a chi entra solo a comprare
+    ("post", "/api/admin/products"),
+    ("get", "/api/admin/products/{product_id}"),
+    ("put", "/api/admin/products/{product_id}"),
+    ("put", "/api/admin/products/{product_id}/image"),
+    ("delete", "/api/admin/products/{product_id}/image"),
+    ("post", "/api/admin/products/movements"),
+    ("post", "/api/admin/payments"),
+    # Listino
+    ("put", "/api/admin/services/{service_id}"),
+    # Collaboratori: assenze e giorni straordinari
+    ("get", "/api/admin/absences/{collaborator_id}"),
+    ("post", "/api/admin/absences"),
+    ("delete", "/api/admin/absences/{absence_id}"),
+    ("get", "/api/admin/extra-days/{collaborator_id}"),
+    ("post", "/api/admin/extra-days"),
+    ("delete", "/api/admin/extra-days/{extra_day_id}"),
+    # Team: chi ha un accesso (i telefoni sono già qui sopra)
+    ("get", "/api/admin/team"),
     # Riepilogo del giorno
     ("get", "/api/admin/dashboard/stats"),
     # Chat

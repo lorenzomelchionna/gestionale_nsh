@@ -173,3 +173,13 @@ class TestLaRottaPerIlCalendario:
     async def test_senza_accesso_niente(self, client):
         r = await client.get(GIORNI, params={"start_date": "2026-10-05", "end_date": "2026-10-11"})
         assert r.status_code == 401
+
+
+async def test_ore_al_contrario_rifiutate(client, admin_tokens, collaborator, sabato):
+    """Un giorno 18–9 non aprirebbe nessun orario, senza dire perché."""
+    for inizio, fine in (("18:00", "09:00"), ("09:00", "09:00")):
+        r = await client.post(GIORNI, headers=auth(admin_tokens), json={
+            "collaborator_id": collaborator.id, "date": sabato.isoformat(),
+            "start_time": inizio, "end_time": fine,
+        })
+        assert r.status_code == 422, r.text

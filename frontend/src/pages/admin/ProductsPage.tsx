@@ -265,9 +265,10 @@ export default function ProductsPage() {
       {movementProduct && (
         <MovementModal
           product={movementProduct}
-          onClose={() => setMovementProduct(null)}
+          onClose={() => { setMovementProduct(null); moveMut.reset() }}
           onSave={(d) => moveMut.mutate(d)}
           loading={moveMut.isPending}
+          error={moveMut.error}
         />
       )}
 
@@ -622,11 +623,12 @@ const MOVEMENT_TYPES = [
   { value: 'vendita', label: 'Vendita' },
 ]
 
-function MovementModal({ product, onClose, onSave, loading }: {
+function MovementModal({ product, onClose, onSave, loading, error }: {
   product: Product
   onClose: () => void
   onSave: (d: { product_id: number; type: string; quantity: number; notes?: string }) => void
   loading: boolean
+  error?: unknown
 }) {
   const [form, setForm] = useState({ type: 'carico', quantity: 1, notes: '' })
 
@@ -695,6 +697,7 @@ function MovementModal({ product, onClose, onSave, loading }: {
             onChange={e => setForm({ ...form, notes: e.target.value })}
           />
         </div>
+        {error != null && <p className="text-[13px] text-danger">{readError(error)}</p>}
       </form>
     </Sheet>
   )

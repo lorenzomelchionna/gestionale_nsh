@@ -8,6 +8,12 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.17.1] — 2026-12-22
+
+### Correzioni
+
+- carico e scarico rifiutano quantità zero o negative, e due insieme non si perdono
+
 ## [1.17.0] — 2026-12-21
 
 ### Novità

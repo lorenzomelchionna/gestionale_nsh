@@ -188,7 +188,11 @@ async def add_movement(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
 ):
-    result = await db.execute(select(Product).where(Product.id == payload.product_id))
+    # Bloccata come in `services/vendite.py`: due movimenti insieme leggerebbero
+    # la stessa giacenza, e uno dei due sparirebbe dal conto.
+    result = await db.execute(
+        select(Product).where(Product.id == payload.product_id).with_for_update()
+    )
     product = result.scalar_one_or_none()
     if not product:
         raise HTTPException(status_code=404, detail="Prodotto non trovato")

@@ -67,7 +67,7 @@ npm run dev
 L'app è disponibile su **http://localhost:5173**
 L'API è disponibile su **http://localhost:8000/docs**
 
-> **Prima volta in assoluto**: dopo aver avviato il DB, esegui `python seed.py` (dal terminale 2 con venv attivo) per popolare il database con i dati demo.
+> **Prima volta in assoluto**: dopo aver avviato il DB, esegui `python seed.py` (dal terminale 2 con venv attivo) per popolare il database con i dati demo. Lo script cancella tutte le tabelle: parte solo con `APP_ENV=development` su un database locale, e se dentro ci sono già clienti chiede di scriverne il nome (o `python seed.py --cancella <nome>`).
 
 ---
 
@@ -136,7 +136,7 @@ new_style_hair/
 | `VITE_API_URL` | URL pubblico del backend (build-time, frontend) |
 | `ADMIN_EMAIL` | Email admin iniziale (default `admin@newstylair.it`) |
 | `ADMIN_PASSWORD` | Password admin iniziale (default `admin123`) |
-| `SEED_DEMO` | Se `true` popola dati demo al primo boot (idempotente) |
+| `SEED_DEMO` | Se `true` popola dati demo al primo boot (idempotente). Solo in sviluppo: con un altro `APP_ENV` viene ignorato |
 | `SENTRY_DSN` | DSN Sentry per error monitoring (opzionale) |
 | `SMTP_*` | Configurazione email per notifiche |
 | `APP_ENV` | `development` / `production` |
@@ -173,7 +173,7 @@ deprecato e smette di funzionare il 2026-12-01.
    - `REDIS_URL`: copia il valore *interno* dal plugin Redis
    - `FRONTEND_URL` (backend): URL pubblico del service frontend (con `https://`, no slash finale)
    - `VITE_API_URL` (frontend): URL pubblico del backend (con `https://`)
-6. **Per popolare i dati demo**: imposta `SEED_DEMO=true` sul backend per il primo run (poi rimuovi)
+6. **Niente dati demo in produzione**: gli account demo hanno password pubbliche, `SEED_DEMO` lì viene ignorato
 
 ### Migrations
 
@@ -183,7 +183,7 @@ Il comando d'avvio del backend (in `.railway/railway.ts`) esegue automaticamente
 alembic upgrade head && python bootstrap.py && uvicorn ...
 ```
 
-`bootstrap.py` è idempotente: crea admin + BookingConfig se mancanti, e (se `SEED_DEMO=true`) popola dati demo solo se la tabella servizi è vuota.
+`bootstrap.py` è idempotente: crea admin + BookingConfig se mancanti, e (se `SEED_DEMO=true`, solo in sviluppo) popola dati demo solo se la tabella servizi è vuota.
 
 ## Licenza
 

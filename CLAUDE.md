@@ -136,6 +136,7 @@ sviluppo. Per puntare altrove: `TEST_DATABASE_URL=postgresql+asyncpg://...`.
 | `tests/test_appointments.py` | Macchina a stati degli appuntamenti e disponibilità: annullato/rifiutato devono liberare lo slot. |
 | `tests/test_app.py`, `tests/test_push.py` | Sessioni dell'app (chiusura da lontano, rinnovo, confine col sito) e notifiche ai telefoni. |
 | `tests/test_contratto_app.py` | Che il server non tolga niente alle app già installate. |
+| `tests/test_invii_massa.py` | Che un messaggio a molte clienti arrivi una volta sola a ognuna, anche se il worker si ferma a metà o si preme «Invia» due volte. |
 | `tests/test_logging.py` | Che nei log non finiscano password, token e codici, e che la riga del registro accessi dica **chi** ha fatto la richiesta. Senza quel campo il registro è un elenco di URL. |
 
 ## Dipendenze e vulnerabilità
@@ -269,8 +270,8 @@ test stanno in `requirements-dev.txt`, fuori da `requirements.txt`.
 ## Database
 
 - **Migrations**: Alembic configurato con migration iniziale in `backend/alembic/versions/`. In produzione si usa `alembic upgrade head` (eseguito automaticamente dal comando d'avvio del servizio `backend`, definito in `.railway/railway.ts`).
-- **Reset DB locale**: `cd backend && python seed.py` (drop + ricrea con dati demo)
-- **Bootstrap produzione**: `python bootstrap.py` crea admin + BookingConfig (idempotente). Se `SEED_DEMO=true` popola anche dati demo.
+- **Reset DB locale**: `cd backend && python seed.py` (drop + ricrea con dati demo). Si rifiuta fuori da `APP_ENV=development`, su un host non locale e su un database chiamato `railway` (il tunnel porta la produzione su localhost); se ci sono già clienti vuole il nome del database: `python seed.py --cancella <nome>`.
+- **Bootstrap produzione**: `python bootstrap.py` crea admin + BookingConfig (idempotente). Se `SEED_DEMO=true` popola anche dati demo, ma solo in sviluppo: altrove il flag è ignorato.
 - **Nota**: strategia di migrazione produzione da implementare (fase 2 del roadmap).
 
 ## Railway

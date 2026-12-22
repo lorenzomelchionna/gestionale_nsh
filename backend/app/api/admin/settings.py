@@ -10,6 +10,8 @@ from app.dependencies import get_current_user, require_admin
 
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
+MESSAGGI = ("whatsapp_booking_message", "whatsapp_reminder_message")
+
 
 @router.get("/booking", response_model=BookingConfigOut)
 async def get_booking_config(
@@ -63,8 +65,11 @@ async def update_booking_config(
 
     # `mode="json"`: le date delle chiusure finiscono in una colonna JSON, che
     # un `date` di Python non lo sa scrivere.
+    #
+    # Un null vale solo per i due messaggi, dove vuol dire «torna al testo
+    # predefinito»; sugli altri campi lo si ignora, come sempre.
     for field, value in payload.model_dump(mode="json", exclude_unset=True).items():
-        if value is not None:
+        if value is not None or field in MESSAGGI:
             setattr(cfg, field, value)
     await db.flush()
     # Refresh so all attributes are loaded in this async context; otherwise

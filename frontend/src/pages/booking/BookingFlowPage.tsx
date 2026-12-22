@@ -12,6 +12,8 @@ import { useClientAuth } from '@/components/layout/BookingLayout'
 import { TELEFONO } from '@/config/business'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Service, Collaborator } from '@/types'
+import { Errore, NonCaricato } from '@/components/ui'
+import { statoErrore, testoErrore } from '@/utils/errori'
 import clsx from 'clsx'
 
 type Step = 'service' | 'collaborator' | 'datetime' | 'confirm' | 'done'
@@ -26,15 +28,6 @@ const STEP_LABELS: Record<string, string> = {
 
 /** Half an hour to a slot. */
 const MINUTES_PER_SLOT = 30
-
-type ApiError = { response?: { status?: number; data?: { detail?: unknown } } }
-
-/** Il messaggio del server, quando è una frase; un 422 di validazione arriva
-    come elenco di oggetti e non si mostra così com'è. */
-function detailOf(e: unknown, fallback: string): string {
-  const detail = (e as ApiError)?.response?.data?.detail
-  return typeof detail === 'string' ? detail : fallback
-}
 
 /**
  * La prenotazione a metà, salvata nella scheda del browser.
@@ -100,26 +93,32 @@ export default function BookingFlowPage() {
   const codeSent = codeSentTo !== '' && codeSentTo === guest.phone.trim()
   const guestReady = guest.first_name.trim() !== '' && guest.last_name.trim() !== '' && guest.phone.trim() !== ''
 
-  const { data: services } = useQuery({
+  const serviziQ = useQuery({
     queryKey: ['public-services'],
     queryFn: publicGetServices,
   })
 
-  const { data: collaborators } = useQuery({
+  const services = serviziQ.data
+
+  const conCollaboratori =
+    step === 'collaborator' || step === 'datetime' || step === 'confirm' || modificaId !== null
+  const collaboratoriQ = useQuery({
     queryKey: ['public-collaborators'],
     queryFn: publicGetCollaborators,
     // Anche a «Conferma», per la prenotazione ripresa dopo un nuovo accesso.
-    enabled: step === 'collaborator' || step === 'datetime' || step === 'confirm' || modificaId !== null,
+    enabled: conCollaboratori,
   })
+  const collaborators = collaboratoriQ.data
 
   // La bozza si ricompone appena arrivano servizi e collaboratori: ne ha
   // solo gli id. Un servizio o un collaboratore spariti nel frattempo
   // restano fuori, e si torna al passo da rifare.
-  const { data: miei, isLoading: mieiLoading } = useQuery({
+  const mieiQ = useQuery({
     queryKey: ['my-appointments'],
     queryFn: getMyAppointments,
     enabled: modificaId !== null && !!token,
   })
+  const { data: miei, isLoading: mieiLoading } = mieiQ
   const originale = modificaId !== null
     ? miei?.find(a => a.id === modificaId && a.status === 'confirmed') ?? null
     : null
@@ -191,7 +190,7 @@ export default function BookingFlowPage() {
   const totalSlots = selectedServices.reduce((n, s) => n + s.duration_slots, 0)
   const totalPrice = selectedServices.reduce((n, s) => n + s.price, 0)
 
-  const { data: slots, isLoading: slotsLoading } = useQuery({
+  const orariQ = useQuery({
     queryKey: ['public-slots', serviceIds, selectedCollab?.id, selectedDate, modificaId],
     queryFn: () => publicGetAvailability({
       service_ids: serviceIds,
@@ -202,21 +201,29 @@ export default function BookingFlowPage() {
     enabled: serviceIds.length > 0 && !!selectedCollab && !!selectedDate,
   })
 
+  const { data: slots, isLoading: slotsLoading } = orariQ
+
+  const aggiornaDisponibilita = () => {
+    qc.invalidateQueries({ queryKey: ['public-slots'] })
+    qc.invalidateQueries({ queryKey: ['availability-calendar'] })
+  }
+
   // 409 means the server refused the slot — usually because someone booked
   // it while this page was open. The list on screen is the stale thing, so
   // reload it and drop the selection: without this the only visible move is
-  // pressing the same button again and failing again.
-  const onSlotRefused = (e: ApiError) => {
-    if (e?.response?.status === 409) {
+  // pressing the same button again and failing again. The step she lands on
+  // says why (`rifiuto`), or she could leave believing she had booked.
+  const onSlotRefused = (e: unknown) => {
+    if (statoErrore(e) === 409) {
       setSelectedSlot('')
       setStep('datetime')
-      qc.invalidateQueries({ queryKey: ['public-slots'] })
+      aggiornaDisponibilita()
     }
   }
 
   const bookMut = useMutation({
     mutationFn: bookAppointment,
-    onSuccess: () => { setBookedAsGuest(false); setStep('done') },
+    onSuccess: () => { setBookedAsGuest(false); aggiornaDisponibilita(); setStep('done') },
     onError: onSlotRefused,
   })
 
@@ -225,6 +232,7 @@ export default function BookingFlowPage() {
     onSuccess: () => {
       setBookedAsGuest(false)
       qc.invalidateQueries({ queryKey: ['my-appointments'] })
+      aggiornaDisponibilita()
       setStep('done')
     },
     onError: onSlotRefused,
@@ -249,9 +257,25 @@ export default function BookingFlowPage() {
   // server lo controlla dopo l'orario, quindi resta buono per sceglierne un altro.
   const guestBookMut = useMutation({
     mutationFn: bookAsGuest,
-    onSuccess: () => { setBookedAsGuest(true); setGuestCode(''); setCodeSentTo(''); setStep('done') },
+    onSuccess: () => { setBookedAsGuest(true); setGuestCode(''); setCodeSentTo(''); aggiornaDisponibilita(); setStep('done') },
     onError: onSlotRefused,
   })
+
+  // L'esito dell'ultimo invio vale per l'orario che si era scelto: con uno
+  // nuovo si riparte puliti, o il vecchio errore ricompare prima di inviare.
+  const invio = token ? inviaMut : guestBookMut
+  const rifiuto = statoErrore(invio.error) === 409 ? invio.error : null
+  const dimenticaInvio = () => { bookMut.reset(); changeMut.reset(); guestBookMut.reset() }
+
+  // Quello che serve a questo passo e non è arrivato. Senza, il passo sarebbe
+  // una pagina bianca, o «Nessuno è disponibile» per un errore di rete.
+  const mancante = [
+    serviziQ,
+    ...(conCollaboratori ? [collaboratoriQ] : []),
+    ...(modificaId !== null && token ? [mieiQ] : []),
+  ].find(q => !q.data && !q.isLoading)
+  const inArrivo = !mancante && (serviziQ.isLoading || (conCollaboratori && collaboratoriQ.isLoading))
+  const passo = mancante || inArrivo ? null : step
 
   // Only who does every chosen service: an appointment has one collaborator.
   const availableCollabs = (collaborators ?? []).filter(
@@ -266,6 +290,7 @@ export default function BookingFlowPage() {
   // A changed selection can invalidate what came after it: the collaborator
   // may not do the new service, the slot may no longer fit.
   const continueFromServices = () => {
+    dimenticaInvio()
     setSelectedCollab(null)
     setSelectedDate('')
     setSelectedSlot('')
@@ -375,7 +400,7 @@ export default function BookingFlowPage() {
               setStep('service'); setSelectedServices([]); setSelectedCollab(null)
               setSelectedDate(''); setSelectedSlot('')
               // Nome e numero restano: è la stessa persona che prenota ancora.
-              codeMut.reset(); guestBookMut.reset(); setCodeNotice('')
+              codeMut.reset(); dimenticaInvio(); setCodeNotice('')
             }}
             className="btn-secondary sm:px-7"
           >
@@ -459,8 +484,15 @@ export default function BookingFlowPage() {
         </div>
       </div>
 
+      {mancante && <NonCaricato query={mancante} />}
+      {inArrivo && (
+        <p className="flex items-center gap-2 text-muted-foreground text-sm">
+          <Loader2 className="w-4 h-4 animate-spin" /> Un attimo…
+        </p>
+      )}
+
       {/* Step: Service */}
-      {step === 'service' && (
+      {passo === 'service' && (
         <div className="flex flex-col gap-4">
         <p className="note">Puoi sceglierne più di uno: si fanno nello stesso appuntamento, uno dopo l'altro.</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -540,7 +572,7 @@ export default function BookingFlowPage() {
       )}
 
       {/* Step: Collaborator */}
-      {step === 'collaborator' && (
+      {passo === 'collaborator' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {availableCollabs.map(c => (
             <button
@@ -573,8 +605,14 @@ export default function BookingFlowPage() {
       )}
 
       {/* Step: DateTime */}
-      {step === 'datetime' && (
+      {passo === 'datetime' && (
         <div className="flex flex-col gap-6">
+          {rifiuto !== null && (
+            <Errore>
+              <strong>La prenotazione non è partita.</strong>{' '}
+              {testoErrore(rifiuto, 'Questo orario non è più disponibile. Scegline un altro.')}
+            </Errore>
+          )}
           {serviceIds.length > 0 && selectedCollab && (
             <AvailabilityCalendar
               serviceIds={serviceIds}
@@ -590,7 +628,12 @@ export default function BookingFlowPage() {
               <p className="flex items-center gap-2 text-muted-foreground text-sm">
                 <Loader2 className="w-4 h-4 animate-spin" /> Cerco gli orari liberi…
               </p>
-            ) : !slots?.length ? (
+            ) : !slots ? (
+              // Spente dal salone: lo dice già il calendario qui sopra.
+              statoErrore(orariQ.error) !== 403 && (
+                <NonCaricato query={orariQ} titolo="Non siamo riusciti a caricare gli orari" />
+              )
+            ) : !slots.length ? (
               <div className="panel py-10 px-6 text-center">
                 <CalendarX className="w-7 h-7 text-ink-3 mx-auto mb-3" />
                 <p className="font-heading text-xl text-foreground">Nessun orario disponibile</p>
@@ -607,7 +650,7 @@ export default function BookingFlowPage() {
                   {slots.map(slot => (
                     <button
                       key={slot}
-                      onClick={() => { setSelectedSlot(slot); setStep('confirm') }}
+                      onClick={() => { dimenticaInvio(); setSelectedSlot(slot); setStep('confirm') }}
                       className={clsx(
                         'min-h-touch text-[15px] border transition-colors tabular-nums',
                         selectedSlot === slot
@@ -626,7 +669,7 @@ export default function BookingFlowPage() {
       )}
 
       {/* Step: Confirm */}
-      {step === 'confirm' && serviceIds.length > 0 && selectedCollab && selectedSlot && (
+      {passo === 'confirm' && serviceIds.length > 0 && selectedCollab && selectedSlot && (
         <div className="flex flex-col gap-4">
           <div className="panel">
             <Row
@@ -784,9 +827,7 @@ export default function BookingFlowPage() {
                 </p>
               )}
               {codeMut.isError && (
-                <p role="alert" className="text-[13px] text-danger border-l-2 border-danger bg-danger/[0.08] px-3 py-2.5">
-                  {detailOf(codeMut.error, 'Controlla nome, cognome e numero e riprova.')}
-                </p>
+                <Errore>{testoErrore(codeMut.error, 'Controlla nome, cognome e numero e riprova.')}</Errore>
               )}
             </div>
           )}
@@ -815,13 +856,8 @@ export default function BookingFlowPage() {
                 : modificaId !== null ? 'Invia richiesta di modifica' : 'Invia richiesta'}
             </button>
 
-            {(token ? inviaMut : guestBookMut).isError && (
-              <p
-                role="alert"
-                className="text-[13px] text-danger border-l-2 border-danger bg-danger/[0.08] px-3 py-2.5"
-              >
-                {detailOf((token ? inviaMut : guestBookMut).error, 'Errore durante la prenotazione')}
-              </p>
+            {invio.isError && (
+              <Errore>{testoErrore(invio.error, 'Errore durante la prenotazione')}</Errore>
             )}
             </>
           )}

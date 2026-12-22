@@ -6,7 +6,8 @@ import { Plus, Undo2, Wallet } from 'lucide-react'
 import { getPayments, createPayment, reversePayment } from '@/services/api'
 import type { Payment } from '@/types'
 import Sheet from '@/components/ui/Sheet'
-import { PageHeader, EmptyState } from '@/components/ui'
+import { aggiornaAppuntamenti, aggiornaIncassi } from '@/utils/aggiorna'
+import { PageHeader, EmptyState, NonCaricato, SkeletonList } from '@/components/ui'
 import Conferma from '@/components/admin/Conferma'
 import { testoErrore } from '@/utils/errori'
 import ProdottiVenduti, { type RigaVendita, rigaValida, prezzoRiga, totaleProdotti } from '@/components/admin/ProdottiVenduti'
@@ -59,17 +60,19 @@ export default function CashPage() {
   const [dateTo, setDateTo] = useState(today)
   const [showCreate, setShowCreate] = useState(false)
 
-  const { data } = useQuery({
+  // Il server vuole tutte e due le date: con una vuota risponde errore.
+  const conDate = Boolean(dateFrom && dateTo)
+  const elenco = useQuery({
     queryKey: ['payments', dateFrom, dateTo],
     queryFn: () => getPayments({ date_from: dateFrom + 'T00:00:00', date_to: dateTo + 'T23:59:59' }),
+    enabled: conDate,
   })
+  const { data, isLoading } = elenco
 
   const [daStornare, setDaStornare] = useState<Payment | null>(null)
 
   const inv = () => {
-    qc.invalidateQueries({ queryKey: ['payments'] })
-    qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
-    qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+    void aggiornaIncassi(qc)
     // Una vendita al banco, o il suo storno, cambia la giacenza.
     qc.invalidateQueries({ queryKey: ['products'] })
   }
@@ -85,6 +88,10 @@ export default function CashPage() {
   const total = payments.reduce((s, p) => s + p.amount, 0)
   const cash  = payments.reduce((s, p) => s + effectiveCash(p), 0)
   const card  = payments.reduce((s, p) => s + effectiveCard(p), 0)
+
+  // Un totale si scrive solo se gli incassi sono arrivati: «€0.00» per un
+  // errore di rete è un numero falso.
+  const somma = (n: number) => (data ? euro(n) : '–')
 
   return (
     <div className="space-y-5">
@@ -116,23 +123,32 @@ export default function CashPage() {
         <div className="col-span-2 sm:col-span-1 px-4 py-3.5 border-b border-rule-soft sm:border-b-0 sm:border-r">
           <span className="kicker">Totale incassato</span>
           <p className="font-heading text-[28px] leading-none tabular-nums text-foreground mt-2">
-            {euro(total)}
+            {somma(total)}
           </p>
         </div>
         <div className="px-4 py-3.5 border-r border-rule-soft">
           <span className="kicker">Contanti</span>
           <p className="font-heading text-[22px] leading-none tabular-nums text-ink-2 mt-2">
-            {euro(cash)}
+            {somma(cash)}
           </p>
         </div>
         <div className="px-4 py-3.5">
           <span className="kicker">Carta</span>
           <p className="font-heading text-[22px] leading-none tabular-nums text-ink-2 mt-2">
-            {euro(card)}
+            {somma(card)}
           </p>
         </div>
       </div>
 
+      {isLoading ? (
+        <SkeletonList rows={4} />
+      ) : !conDate ? (
+        <div className="panel">
+          <EmptyState icon={Wallet} title="Scegli le due date" description="Servono sia «Dal» sia «Al»." />
+        </div>
+      ) : !data ? (
+        <NonCaricato query={elenco} />
+      ) : (<>
       {/* Phones: ruled rows. The five-column ledger needs real width to read. */}
       <div className="panel sm:hidden">
         {payments.length === 0 ? (
@@ -242,6 +258,7 @@ export default function CashPage() {
           )}
         </table>
       </div>
+      </>)}
 
       {daStornare && (
         <StornoSheet
@@ -250,8 +267,7 @@ export default function CashPage() {
           onFatto={() => {
             inv()
             // La visita torna da incassare.
-            qc.invalidateQueries({ queryKey: ['appointments'] })
-            qc.invalidateQueries({ queryKey: ['client-appointments'] })
+            void aggiornaAppuntamenti(qc)
             setDaStornare(null)
           }}
         />

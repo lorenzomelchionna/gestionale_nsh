@@ -11,7 +11,7 @@ import {
 import type { Product } from '@/types'
 import { useAuthStore } from '@/store/authStore'
 import Sheet from '@/components/ui/Sheet'
-import { PageHeader, EmptyState, SkeletonList, Segmented } from '@/components/ui'
+import { PageHeader, EmptyState, NonCaricato, SkeletonList, Segmented } from '@/components/ui'
 import clsx from 'clsx'
 
 export default function ProductsPage() {
@@ -26,10 +26,11 @@ export default function ProductsPage() {
   // fuori catalogo sparirebbe da ogni schermata, e toglierlo sarebbe una
   // scelta senza ritorno.
   const [vista, setVista] = useState<'catalogo' | 'archivio'>('catalogo')
-  const { data, isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['products', vista],
     queryFn: () => getProducts({ active_only: vista === 'catalogo' }),
   })
+  const { data, isLoading } = elenco
   const inv = () => qc.invalidateQueries({ queryKey: ['products'] })
 
   const createMut = useMutation({
@@ -111,6 +112,8 @@ export default function ProductsPage() {
 
       {isLoading ? (
         <SkeletonList rows={4} />
+      ) : !data ? (
+        <NonCaricato query={elenco} />
       ) : products.length === 0 ? (
         <div className="panel">
           <EmptyState
@@ -242,7 +245,7 @@ export default function ProductsPage() {
 
       {showCreate && (
         <ProductFormModal
-          onClose={() => setShowCreate(false)}
+          onClose={() => { setShowCreate(false); createMut.reset() }}
           onSave={(d) => createMut.mutate(d)}
           loading={createMut.isPending}
           error={createMut.error}
@@ -252,7 +255,7 @@ export default function ProductsPage() {
       {editProduct && (
         <ProductFormModal
           product={editProduct}
-          onClose={() => setEditProduct(null)}
+          onClose={() => { setEditProduct(null); updateMut.reset() }}
           onSave={(d) => updateMut.mutate({ ...d, id: editProduct.id })}
           loading={updateMut.isPending}
           error={updateMut.error}

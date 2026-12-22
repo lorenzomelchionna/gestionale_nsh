@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { addDays, format } from 'date-fns'
 import {
   getAbsencesInRange, getAppointmentsInRange, getChiusure,
-  getCollaborators, getExtraDaysInRange,
+  getCollaborators, getExtraDaysInRange, sessioneAperta,
 } from '@/services/api'
 import type {
   Absence, Appointment, BookingConfig, Chiusure, Collaborator, ExtraWorkDay,
@@ -110,6 +110,8 @@ export async function salvaCopia(oggi = new Date()): Promise<boolean> {
   ])
   // Senza appuntamenti la copia non serve: resta quella di prima.
   if (appuntamenti.status !== 'fulfilled') return false
+  // Usciti mentre i dati arrivavano: la copia appena tolta non si riscrive.
+  if (!sessioneAperta()) return false
   const valore = <T,>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : undefined)
   const precedente = leggiCopia()
   const copia: Copia = {

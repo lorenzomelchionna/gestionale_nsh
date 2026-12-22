@@ -8,6 +8,17 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.20.1] — 2026-12-22
+
+### Correzioni
+
+- la rete che cade per un attimo non butta più fuori, e uscire chiude tutte le schede
+- il portale spiega quando un orario è appena stato preso o i giorni non si caricano
+- conferme, rifiuti e annullamenti non riusciti si vedono, e In attesa elenca i servizi
+- orari, servizi, assenze e listino mostrano se il salvataggio è riuscito o no
+- le Impostazioni si salvano solo se caricate, e dicono se il salvataggio non riesce
+- un errore di caricamento non sembra più un elenco vuoto o zero euro
+
 ## [1.20.0] — 2026-12-22
 
 ### Novità

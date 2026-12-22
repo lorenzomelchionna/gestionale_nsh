@@ -1,5 +1,6 @@
-import { Search, X } from 'lucide-react'
+import { CloudOff, Search, X } from 'lucide-react'
 import clsx from 'clsx'
+import { RETE_ASSENTE, testoErrore } from '@/utils/errori'
 
 /* ── PageHeader ────────────────────────────────────────────────────
    The head of a page in the register: the name set large in the display
@@ -122,6 +123,66 @@ export function EmptyState({
       <p className="font-heading text-xl text-foreground">{title}</p>
       {description && <p className="note mt-1.5 max-w-xs">{description}</p>}
       {action && <div className="mt-5">{action}</div>}
+    </div>
+  )
+}
+
+/* ── Errori ───────────────────────────────────────────────────── */
+
+/** Un'azione non riuscita, detta accanto al pulsante che l'ha lanciata. */
+export function Errore({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="text-[13px] text-danger border-l-2 border-danger bg-danger/[0.08] px-3 py-2.5">
+      {children}
+    </p>
+  )
+}
+
+/**
+ * I dati non sono arrivati. Va al posto dell'elenco, mai insieme: una lista
+ * vuota o un «€0.00» qui direbbero una cosa falsa.
+ *
+ * Si mostra quando la query ha finito di caricare e `data` non c'è, non su
+ * `isError`: senza rete TanStack mette la richiesta in pausa, e una query in
+ * pausa non è un errore ma i dati mancano lo stesso.
+ */
+export function NonCaricato({ query, titolo = 'Non siamo riusciti a caricare', compatto = false }: {
+  query: { error: unknown; isFetching: boolean; refetch: () => unknown }
+  titolo?: string
+  /** Una riga sola, dentro una scheda o un modulo. */
+  compatto?: boolean
+}) {
+  const motivo = query.error ? testoErrore(query.error, 'Riprova fra un momento.') : RETE_ASSENTE
+  const riprova = query.isFetching ? 'Un attimo…' : 'Riprova'
+
+  if (compatto) {
+    return (
+      <p role="alert" className="text-[13px] text-danger">
+        {titolo}. {motivo}{' '}
+        <button
+          type="button" onClick={() => query.refetch()} disabled={query.isFetching}
+          className="underline underline-offset-2 disabled:opacity-50"
+        >
+          {riprova}
+        </button>
+      </p>
+    )
+  }
+  return (
+    <div className="panel" role="alert">
+      <EmptyState
+        icon={CloudOff}
+        title={titolo}
+        description={motivo}
+        action={
+          <button
+            type="button" onClick={() => query.refetch()} disabled={query.isFetching}
+            className="btn-secondary"
+          >
+            {riprova}
+          </button>
+        }
+      />
     </div>
   )
 }

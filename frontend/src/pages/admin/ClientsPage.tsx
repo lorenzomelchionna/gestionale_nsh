@@ -7,7 +7,7 @@ import { getClients, getDeletedClients, createClient } from '@/services/api'
 import type { Client } from '@/types'
 import ClientFormSheet from '@/components/admin/ClientFormSheet'
 import { useAuthStore } from '@/store/authStore'
-import { PageHeader, SearchInput, EmptyState, SkeletonList, Pagination } from '@/components/ui'
+import { PageHeader, SearchInput, EmptyState, SkeletonList, Pagination, NonCaricato } from '@/components/ui'
 
 export default function ClientsPage() {
   const qc = useQueryClient()
@@ -31,10 +31,12 @@ export default function ClientsPage() {
     setPage(1)
   }, [q])
 
-  const { data, isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['clients', soloEliminate ? 'eliminate' : 'attive', page, search],
     queryFn: () => (soloEliminate ? getDeletedClients : getClients)({ page, search }),
   })
+
+  const { data, isLoading } = elenco
 
   const createMut = useMutation({
     mutationFn: createClient,
@@ -73,6 +75,8 @@ export default function ClientsPage() {
 
       {isLoading ? (
         <SkeletonList rows={5} />
+      ) : !data ? (
+        <NonCaricato query={elenco} />
       ) : clients.length === 0 ? (
         <div className="panel">
           <EmptyState

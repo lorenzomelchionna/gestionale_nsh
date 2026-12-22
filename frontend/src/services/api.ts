@@ -6,7 +6,7 @@ import type {
   PaginatedResponse, VoceRegistro,
 } from '@/types'
 
-import { cancellaCopia } from '@/offline/copia'
+import { statoErrore } from '@/utils/errori'
 
 const API_BASE = import.meta.env.VITE_API_URL || ''
 
@@ -101,6 +101,43 @@ export const clearTokens = () => {
   localStorage.removeItem('refresh_token')
 }
 
+/** Un'altra scheda è uscita, entrata o ha rinnovato: qui valgono gli stessi
+    token, non quelli letti all'apertura. */
+export const rileggiTokens = () => {
+  accessToken = localStorage.getItem('access_token')
+  refreshToken = localStorage.getItem('refresh_token')
+}
+
+export const sessioneAperta = () => localStorage.getItem('refresh_token') !== null
+
+/** Cosa fare quando il server dice che la sessione è finita. La imposta
+    `authStore`, che importa questo file: qui non lo si può importare. */
+let allaFine: () => void = clearTokens
+export const quandoSessioneFinisce = (fn: () => void) => { allaFine = fn }
+
+/** Il rinnovo ha risposto «no»: la sessione è finita davvero. Rete caduta,
+    502 e 429 no — lì i token sono buoni e fra un momento si riprova. */
+export const rinnovoRifiutato = (err: unknown) => [401, 403].includes(statoErrore(err) ?? 0)
+
+/** Uno alla volta: se scadono insieme cinque richieste, le altre aspettano. */
+let rinnovoInCorso: Promise<string> | null = null
+
+const rinnovaSessione = (): Promise<string> => {
+  if (!rinnovoInCorso) {
+    const usato = refreshToken
+    rinnovoInCorso = axios
+      .post<TokenResponse>(`${API_BASE}/api/admin/auth/refresh`, { refresh_token: usato })
+      .then(({ data }) => {
+        // Nel frattempo si è usciti: i token non si riscrivono.
+        if (refreshToken !== usato) throw new Error('sessione chiusa durante il rinnovo')
+        setTokens(data)
+        return data.access_token
+      })
+      .finally(() => { rinnovoInCorso = null })
+  }
+  return rinnovoInCorso
+}
+
 // Inject auth header
 api.interceptors.request.use((config) => {
   if (accessToken) {
@@ -116,19 +153,20 @@ api.interceptors.response.use(
     const original = error.config
     if (error.response?.status === 401 && !original._retry && refreshToken) {
       original._retry = true
+      let nuovo: string
       try {
-        const { data } = await axios.post<TokenResponse>(`${API_BASE}/api/admin/auth/refresh`, {
-          refresh_token: refreshToken,
-        })
-        setTokens(data)
-        original.headers.Authorization = `Bearer ${data.access_token}`
-        return api(original)
-      } catch {
-        clearTokens()
-        // Sessione finita: la copia offline dell'agenda non resta qui.
-        cancellaCopia()
-        window.location.href = '/login'
+        nuovo = await rinnovaSessione()
+      } catch (rifiuto) {
+        if (rinnovoRifiutato(rifiuto)) {
+          allaFine()
+          window.location.href = '/login'
+        }
+        // Se è solo caduta la rete si torna quell'errore, non il 401: è
+        // quello che fa disegnare il calendario dalla copia offline.
+        return Promise.reject(rifiuto)
       }
+      original.headers.Authorization = `Bearer ${nuovo}`
+      return api(original)
     }
     return Promise.reject(error)
   }

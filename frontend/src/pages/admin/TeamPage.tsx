@@ -12,7 +12,7 @@ import { useAuthStore } from '@/store/authStore'
 import CambiaPasswordSheet from '@/components/CambiaPasswordSheet'
 import { MIN_PASSWORD_STAFF } from '@/config/password'
 import Sheet from '@/components/ui/Sheet'
-import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
+import { PageHeader, EmptyState, SkeletonList, NonCaricato } from '@/components/ui'
 import { Toggle } from './ServicesPage'
 import clsx from 'clsx'
 
@@ -24,7 +24,8 @@ export default function TeamPage() {
   const [phonesOf, setPhonesOf] = useState<TeamMember | null>(null)
   const [showOwnPassword, setShowOwnPassword] = useState(false)
 
-  const { data: team = [], isLoading } = useQuery({ queryKey: ['team'], queryFn: getTeam })
+  const elenco = useQuery({ queryKey: ['team'], queryFn: getTeam })
+  const { data: team = [], isLoading } = elenco
   const inv = () => qc.invalidateQueries({ queryKey: ['team'] })
 
   const updateMut = useMutation({
@@ -74,6 +75,8 @@ export default function TeamPage() {
 
       {isLoading ? (
         <SkeletonList rows={3} />
+      ) : !elenco.data ? (
+        <NonCaricato query={elenco} />
       ) : team.length === 0 ? (
         <div className="panel">
           <EmptyState icon={Users} title="Nessun accesso configurato" />

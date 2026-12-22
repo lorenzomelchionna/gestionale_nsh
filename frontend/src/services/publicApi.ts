@@ -1,5 +1,6 @@
 import axios from 'axios'
 import type { Service, Collaborator, Appointment, TokenResponse, WaitlistEntry, WaitlistCreate } from '@/types'
+import { rinnovoRifiutato } from '@/services/api'
 import { CHIAVE_ACCESSO, CHIAVE_RINNOVO, useClientAuth } from '@/store/clientAuthStore'
 
 const API_BASE = import.meta.env.VITE_API_URL || ''
@@ -78,6 +79,10 @@ const rinnovaSessione = (): Promise<string> => {
  * chiaro e il ritorno alla pagina da cui si veniva. Prima la cliente
  * restava lì con «Token non valido», e riprovare non serviva a niente.
  *
+ * «Non si può» lo dice il server (401 o 403). Se il rinnovo cade per la rete
+ * o per un 502 la sessione è ancora buona: si mostra l'errore e si riprova,
+ * senza buttare fuori la cliente a metà prenotazione.
+ *
  * Solo per richieste partite *con* un token: un 401 senza token (il login
  * sbagliato, per dire) è una risposta da mostrare, non una sessione scaduta.
  */
@@ -90,17 +95,21 @@ publicApi.interceptors.response.use(
       return Promise.reject(error)
     }
     originale._ripetuta = true
+    let nuovo: string
     try {
-      const nuovo = await rinnovaSessione()
-      originale.headers.Authorization = `Bearer ${nuovo}`
-      return publicApi(originale)
-    } catch {
+      nuovo = await rinnovaSessione()
+    } catch (rifiuto) {
+      if (localStorage.getItem(CHIAVE_RINNOVO) && !rinnovoRifiutato(rifiuto)) {
+        return Promise.reject(rifiuto)
+      }
       useClientAuth.getState().logout()
       const qui = window.location.pathname + window.location.search
       window.location.assign(`/login?sessione=scaduta&next=${encodeURIComponent(qui)}`)
       // La pagina sta per cambiare: niente messaggio d'errore nel frattempo.
       return new Promise(() => {})
     }
+    originale.headers.Authorization = `Bearer ${nuovo}`
+    return publicApi(originale)
   },
 )
 

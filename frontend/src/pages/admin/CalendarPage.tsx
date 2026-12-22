@@ -19,11 +19,12 @@ import {
   appuntamentiFra, assenzeFra, chiusureDaCopia, conRiserva, copre, straordinariFra,
 } from '@/offline/agenda'
 import { errorText } from '@/components/admin/ClientFormSheet'
-import { motivoErrore, statoErrore } from '@/utils/errori'
+import { motivoErrore, statoErrore, testoErrore } from '@/utils/errori'
 import type { Absence, Appointment, ChiusuraSalone, Client, Collaborator, ExtraWorkDay } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import CalendarioMese from '@/components/ui/CalendarioMese'
-import { EmptyState, Segmented } from '@/components/ui'
+import { EmptyState, Errore, NonCaricato, Segmented } from '@/components/ui'
+import { aggiornaAppuntamenti, aggiornaIncassi } from '@/utils/aggiorna'
 import clsx from 'clsx'
 import { serviceBlockStyle } from '@/utils/serviceColor'
 import { useAuthStore } from '@/store/authStore'
@@ -359,7 +360,7 @@ export default function CalendarPage() {
     ),
   })
 
-  const { data: collabsData } = useQuery({
+  const collabsQ = useQuery({
     queryKey: ['collaborators-active'],
     networkMode: 'always',
     queryFn: () => conRiserva(
@@ -371,15 +372,19 @@ export default function CalendarPage() {
     ),
   })
 
+  const collabsData = collabsQ.data
+
   // Giorni di chiusura, per tutto lo staff. Fino al 2026-12-07 si leggevano
   // dalla configurazione intera, che è da admin: il collaboratore ripiegava
   // sui default (domenica e lunedì, niente ferie né festivi) e poteva
   // prenotare a salone chiuso.
-  const { data: chiusure } = useQuery({
+  const chiusureQ = useQuery({
     queryKey: ['chiusure'],
     networkMode: 'always',
     queryFn: () => conRiserva(getChiusure, chiusureDaCopia),
   })
+
+  const chiusure = chiusureQ.data
 
   // Cancelled/rejected appointments free up their slot: hide them so the
   // calendar slot becomes clickable again for a new booking.
@@ -398,7 +403,7 @@ export default function CalendarPage() {
 
   // Assenze e permessi dei giorni in vista. Prima la griglia non li chiedeva:
   // un permesso bloccava le prenotazioni online ma qui l'ora sembrava libera.
-  const { data: absencesData } = useQuery({
+  const assenzeQ = useQuery({
     queryKey: ['absences-range', dateFrom.slice(0, 10), dateTo.slice(0, 10)],
     networkMode: 'always',
     queryFn: () => conRiserva(
@@ -407,14 +412,14 @@ export default function CalendarPage() {
     ),
   })
   const visibleIds = new Set(visibleCollabs.map(c => c.id))
-  const absences = (absencesData ?? []).filter(a => visibleIds.has(a.collaborator_id))
+  const absences = (assenzeQ.data ?? []).filter(a => visibleIds.has(a.collaborator_id))
 
   // I giorni straordinari in vista. Fino al 2026-10-06 la griglia non li
   // chiedeva: un sabato dalle 07:30 valeva per il portale, che le 07:30 le
   // offriva, ma qui la griglia partiva comunque alle 8 — l'ora non si vedeva
   // e non si poteva prenotare, e una cliente presa online alle 07:30 sarebbe
   // finita sopra il bordo, invisibile.
-  const { data: extraDaysData } = useQuery({
+  const extraQ = useQuery({
     queryKey: ['extra-days-range', dateFrom.slice(0, 10), dateTo.slice(0, 10)],
     networkMode: 'always',
     queryFn: () => conRiserva(
@@ -422,7 +427,7 @@ export default function CalendarPage() {
       c => straordinariFra(c, dateFrom.slice(0, 10), dateTo.slice(0, 10)),
     ),
   })
-  const extraDays = (extraDaysData ?? []).filter(e => visibleIds.has(e.collaborator_id))
+  const extraDays = (extraQ.data ?? []).filter(e => visibleIds.has(e.collaborator_id))
 
   // La griglia va dall'apertura alla chiusura, e si allarga quanto serve a
   // non nascondere niente: prima delle 8 se un giorno straordinario o un
@@ -445,7 +450,7 @@ export default function CalendarPage() {
   const gridHeight = (endHour - startHour) * HOUR_HEIGHT
 
   // Mutations
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['appointments'] })
+  const invalidate = () => { void aggiornaAppuntamenti(qc) }
 
   const isAdmin = useAuthStore(s => s.user?.role === 'admin')
   const moveMut = useMutation({
@@ -495,44 +500,47 @@ export default function CalendarPage() {
     dragState.current = null
   }, [attivi])
 
-  const confirmMut = useMutation({ mutationFn: confirmAppointment, onSuccess: invalidate })
+  // Le cinque operazioni della finestra di un appuntamento. La finestra si
+  // chiude quando il server ha detto sì, non quando si preme: prima un
+  // rifiuto passava in silenzio, e la nota appena scritta andava persa.
+  const fatto = (id: number) => {
+    invalidate()
+    setSelectedAppointment(a => (a?.id === id ? null : a))
+  }
+  const confirmMut = useMutation({
+    mutationFn: confirmAppointment,
+    onSuccess: (_, id) => fatto(id),
+  })
   const rejectMut = useMutation({
     mutationFn: ({ id, reason }: { id: number; reason?: string }) => rejectAppointment(id, reason),
-    onSuccess: () => { invalidate(); setSelectedAppointment(null) },
+    onSuccess: (_, { id }) => fatto(id),
   })
   const completeMut = useMutation({
     mutationFn: ({ id, visitNotes }: { id: number; visitNotes?: string }) =>
       completeAppointment(id, visitNotes),
-    // Anche lo storico della cliente cambia: la nota appena scritta è quella
-    // che si andrà a rileggere dalla sua scheda alla visita dopo.
-    onSuccess: () => {
-      invalidate()
-      qc.invalidateQueries({ queryKey: ['client-appointments'] })
-      setSelectedAppointment(null)
-    },
+    onSuccess: (_, { id }) => fatto(id),
   })
   // Incassa: chiude la visita e registra il pagamento. Oltre al calendario
   // cambiano la Cassa e il cruscotto, che leggono i pagamenti.
   const checkoutMut = useMutation({
     mutationFn: ({ id, ...data }: { id: number } & Parameters<typeof checkoutAppointment>[1]) =>
       checkoutAppointment(id, data),
-    onSuccess: () => {
-      invalidate()
+    onSuccess: (_, { id }) => {
       // La giacenza dei prodotti venduti è cambiata.
       qc.invalidateQueries({ queryKey: ['products'] })
-      qc.invalidateQueries({ queryKey: ['client-appointments'] })
-      qc.invalidateQueries({ queryKey: ['payments'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
-      setSelectedAppointment(null)
+      void aggiornaIncassi(qc)
+      fatto(id)
     },
   })
-  // L'errore di un incasso non deve ricomparire aprendo un'altra visita.
-  const { reset: dimenticaErrore } = checkoutMut
-  useEffect(() => { dimenticaErrore() }, [selectedAppointment?.id, dimenticaErrore])
   const cancelMut = useMutation({
     mutationFn: ({ id, reason }: { id: number; reason?: string }) => cancelAppointment(id, reason),
-    onSuccess: () => { invalidate(); setSelectedAppointment(null) },
+    onSuccess: (_, { id }) => fatto(id),
   })
+  const operazioni = [confirmMut, rejectMut, completeMut, checkoutMut, cancelMut]
+  const operazioneInCorso = operazioni.some(m => m.isPending)
+  const operazioneFallita = operazioni.find(m => m.isError)
+  const dimenticaErrori = () => operazioni.forEach(m => m.reset())
+  const apri = (a: Appointment) => { dimenticaErrori(); setSelectedAppointment(a) }
 
   // Chiusure del salone, solo per segnarle nel salto a una data: lì i giorni
   // chiusi restano apribili, per vedere cosa c'era.
@@ -687,6 +695,21 @@ export default function CalendarPage() {
         </p>
       )}
 
+      {/* Le ore di chi è assente sembrerebbero libere. */}
+      {!apptsError && [collabsQ, chiusureQ, assenzeQ, extraQ].some(q => q.isError && !q.data) && (
+        <div className="border border-danger bg-danger/[0.08] px-4 py-2.5">
+          <NonCaricato
+            compatto
+            titolo="Mancano colonne, assenze o chiusure: un'ora che sembra libera può non esserlo"
+            query={{
+              error: [collabsQ, chiusureQ, assenzeQ, extraQ].find(q => q.isError)?.error,
+              isFetching: [collabsQ, chiusureQ, assenzeQ, extraQ].some(q => q.isFetching),
+              refetch: () => [collabsQ, chiusureQ, assenzeQ, extraQ].forEach(q => { if (q.isError) void q.refetch() }),
+            }}
+          />
+        </div>
+      )}
+
       {/* Mobile: chronological agenda instead of a squeezed time grid. */}
       <AgendaView
         date={currentDate}
@@ -694,7 +717,7 @@ export default function CalendarPage() {
         absences={absences}
         extraDays={extraDays}
         collaborators={visibleCollabs}
-        onAppointmentClick={setSelectedAppointment}
+        onAppointmentClick={apri}
         onCreate={openCreate}
       />
 
@@ -743,7 +766,7 @@ export default function CalendarPage() {
                   timeToY={timeToY}
                   durationToH={durationToH}
                   onSlotClick={(d) => { if (attivi.has(collab.id)) handleSlotClick(d, collab.id) }}
-                  onAppointmentClick={(a) => { if (!didDrag.current) setSelectedAppointment(a); didDrag.current = false }}
+                  onAppointmentClick={(a) => { if (!didDrag.current) apri(a); didDrag.current = false }}
                   dragState={dragState}
                   didDrag={didDrag}
                   onDrop={(relY) => handleDrop(currentDate, collab.id, relY)}
@@ -767,7 +790,7 @@ export default function CalendarPage() {
                   timeToY={timeToY}
                   durationToH={durationToH}
                   onSlotClick={(d) => handleSlotClick(d, visibleCollabs[0]?.id ?? 0)}
-                  onAppointmentClick={(a) => { if (!didDrag.current) setSelectedAppointment(a); didDrag.current = false }}
+                  onAppointmentClick={(a) => { if (!didDrag.current) apri(a); didDrag.current = false }}
                   dragState={dragState}
                   didDrag={didDrag}
                   onDrop={(relY, collaboratorId) => handleDrop(day, collaboratorId, relY)}
@@ -784,14 +807,17 @@ export default function CalendarPage() {
         <AppointmentModal
           appointment={selectedAppointment}
           appointments={appointments}
-          onClose={() => setSelectedAppointment(null)}
-          onConfirm={() => confirmMut.mutate(selectedAppointment.id)}
-          onReject={(reason) => rejectMut.mutate({ id: selectedAppointment.id, reason })}
-          onComplete={(visitNotes) => completeMut.mutate({ id: selectedAppointment.id, visitNotes })}
-          onCheckout={(data) => checkoutMut.mutate({ id: selectedAppointment.id, ...data })}
-          checkoutPending={checkoutMut.isPending}
-          checkoutError={checkoutMut.isError ? errorText(checkoutMut.error) : ''}
-          onCancel={(reason) => cancelMut.mutate({ id: selectedAppointment.id, reason })}
+          // A metà di un'operazione resta aperta: chiudendola, un rifiuto del
+          // server non avrebbe più dove comparire.
+          onClose={() => { if (!operazioneInCorso) setSelectedAppointment(null) }}
+          inCorso={operazioneInCorso}
+          errore={operazioneFallita
+            ? testoErrore(operazioneFallita.error, 'Operazione non riuscita. Riprova.') : ''}
+          onConfirm={() => { dimenticaErrori(); confirmMut.mutate(selectedAppointment.id) }}
+          onReject={(reason) => { dimenticaErrori(); rejectMut.mutate({ id: selectedAppointment.id, reason }) }}
+          onComplete={(visitNotes) => { dimenticaErrori(); completeMut.mutate({ id: selectedAppointment.id, visitNotes }) }}
+          onCheckout={(data) => { dimenticaErrori(); checkoutMut.mutate({ id: selectedAppointment.id, ...data }) }}
+          onCancel={(reason) => { dimenticaErrori(); cancelMut.mutate({ id: selectedAppointment.id, reason }) }}
           onInvalidate={invalidate}
         />
       )}
@@ -1437,7 +1463,7 @@ function WeekDayColumn({ date, collaborators, appointments, absences, extraDays,
 
 function AppointmentModal({
   appointment, appointments, onClose, onConfirm, onReject, onComplete, onCheckout,
-  checkoutPending, checkoutError, onCancel, onInvalidate,
+  inCorso, errore, onCancel, onInvalidate,
 }: {
   appointment: Appointment
   appointments: Appointment[]
@@ -1446,8 +1472,8 @@ function AppointmentModal({
   onReject: (reason?: string) => void
   onComplete: (visitNotes?: string) => void
   onCheckout: (data: Parameters<typeof checkoutAppointment>[1]) => void
-  checkoutPending: boolean
-  checkoutError: string
+  inCorso: boolean
+  errore: string
   onCancel: (reason?: string) => void
   onInvalidate: () => void
 }) {
@@ -1596,8 +1622,8 @@ function AppointmentModal({
       <div className="pt-4 flex flex-wrap gap-2">
         {appointment.status === 'pending' && (
           <>
-            <button onClick={() => { onConfirm(); onClose() }} className="btn-primary btn-sm">
-              <Check className="w-4 h-4" /> Conferma
+            <button onClick={onConfirm} disabled={inCorso} className="btn-primary btn-sm disabled:opacity-50">
+              <Check className="w-4 h-4" /> {inCorso ? 'Un attimo…' : 'Conferma'}
             </button>
             <button onClick={() => setShowRejectForm(true)} className="btn-danger-outline btn-sm">
               <X className="w-4 h-4" /> Rifiuta
@@ -1640,6 +1666,8 @@ function AppointmentModal({
           </>
         )}
       </div>
+
+      {errore && <div className="mt-3"><Errore>{errore}</Errore></div>}
 
       {/* Early end input */}
       {showEarlyEnd && (
@@ -1739,10 +1767,11 @@ function AppointmentModal({
               Indietro
             </button>
             <button
-              onClick={() => { onComplete(visitNotes.trim() || undefined); onClose() }}
-              className="btn-primary btn-sm flex-1"
+              onClick={() => onComplete(visitNotes.trim() || undefined)}
+              disabled={inCorso}
+              className="btn-primary btn-sm flex-1 disabled:opacity-50"
             >
-              <Check className="w-4 h-4" /> Completa
+              <Check className="w-4 h-4" /> {inCorso ? 'Un attimo…' : 'Completa'}
             </button>
           </div>
         </div>
@@ -1813,7 +1842,6 @@ function AppointmentModal({
               onChange={e => setVisitNotes(e.target.value)}
             />
           )}
-          {checkoutError && <p className="text-xs text-danger">{checkoutError}</p>}
           <div className="flex gap-2">
             <button onClick={() => setShowCheckout(false)} className="btn-secondary btn-sm flex-1">
               Indietro
@@ -1830,11 +1858,11 @@ function AppointmentModal({
                     }))
                   : undefined,
               })}
-              disabled={(daPagare && !payMethod) || (!coperta && !(amountValue > 0)) || !venditaOk || checkoutPending}
+              disabled={(daPagare && !payMethod) || (!coperta && !(amountValue > 0)) || !venditaOk || inCorso}
               className="btn-primary btn-sm flex-1 disabled:opacity-50"
             >
               <Euro className="w-4 h-4" />
-              {checkoutPending
+              {inCorso
                 ? 'Un attimo…'
                 : !daPagare ? 'Chiudi la visita' : `Incassa €${totaleIncasso.toFixed(2)}${payMethod ? ` · ${payMethod}` : ''}`}
             </button>
@@ -1851,8 +1879,8 @@ function AppointmentModal({
             onChange={e => setRejectReason(e.target.value)}
           />
           <AvvisoCliente appuntamento={appointment} />
-          <button onClick={() => { onReject(rejectReason || undefined) }} className="btn-danger btn-sm">
-            Conferma rifiuto
+          <button onClick={() => onReject(rejectReason || undefined)} disabled={inCorso} className="btn-danger btn-sm disabled:opacity-50">
+            {inCorso ? 'Un attimo…' : 'Conferma rifiuto'}
           </button>
         </div>
       )}
@@ -1875,8 +1903,8 @@ function AppointmentModal({
             <button onClick={() => setShowCancelForm(false)} className="btn-secondary btn-sm flex-1">
               Indietro
             </button>
-            <button onClick={() => { onCancel(cancelReason || undefined); onClose() }} className="btn-danger btn-sm flex-1">
-              Conferma annullamento
+            <button onClick={() => onCancel(cancelReason || undefined)} disabled={inCorso} className="btn-danger btn-sm flex-1 disabled:opacity-50">
+              {inCorso ? 'Un attimo…' : 'Conferma annullamento'}
             </button>
           </div>
         </div>
@@ -1981,7 +2009,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   const [notes, setNotes] = useState('')
   const [confirmClosed, setConfirmClosed] = useState(false)
 
-  const { data: clientsData } = useQuery({
+  const clientiQ = useQuery({
     queryKey: ['clients-all'],
     queryFn: () => getAllClients(),
   })
@@ -1992,10 +2020,13 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
     enabled: selectedCollabId > 0,
   })
 
-  const { data: servicesData } = useQuery({
+  const serviziQ = useQuery({
     queryKey: ['services'],
     queryFn: () => getServices({ active_only: true }),
   })
+
+  const clientsData = clientiQ.data
+  const servicesData = serviziQ.data
 
   const createMut = useMutation({
     mutationFn: ({ dati, forza, sopra }: {
@@ -2167,7 +2198,12 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
                   />
                 </div>
                 <ul className="max-h-48 overflow-y-auto">
-                  {filteredClients.length === 0 && (
+                  {!clientsData && (
+                    <li className="px-3 py-2 text-sm text-muted-foreground">
+                      {clientiQ.isLoading ? 'Carico le clienti…' : <NonCaricato compatto query={clientiQ} />}
+                    </li>
+                  )}
+                  {clientsData && filteredClients.length === 0 && (
                     <li className="px-3 py-2 text-sm text-muted-foreground">
                       Nessun cliente trovato
                       {!isAdmin && '. Una scheda nuova la può creare solo un amministratore.'}
@@ -2389,6 +2425,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
           {/* Services */}
           <div>
             <label className="label block mb-1">Servizi</label>
+            {!servicesData && !serviziQ.isLoading && <NonCaricato compatto query={serviziQ} />}
             <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto">
               {services.map(s => (
                 <label key={s.id} className="flex items-center gap-2 text-sm cursor-pointer">

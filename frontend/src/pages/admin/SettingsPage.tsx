@@ -1,10 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { getBookingConfig, updateBookingConfig } from '@/services/api'
+import { getBookingConfig, getCollaborators, updateBookingConfig } from '@/services/api'
 import { Check } from 'lucide-react'
-import type { ChiusuraSalone } from '@/types'
+import type { BookingConfig, ChiusuraSalone, Collaborator } from '@/types'
 import ChiusureCalendario from '@/components/admin/ChiusureCalendario'
-import { PageHeader } from '@/components/ui'
+import { Errore, NonCaricato, PageHeader, SkeletonList } from '@/components/ui'
+import { testoErrore } from '@/utils/errori'
+import { impostazioniDa, soloCambiati, type Impostazioni } from '@/utils/impostazioni'
 import { Toggle } from './ServicesPage'
 import clsx from 'clsx'
 
@@ -53,62 +55,68 @@ function Field({ label, hint, children }: {
   )
 }
 
-export default function SettingsPage() {
-  const qc = useQueryClient()
-  const { data: config } = useQuery({ queryKey: ['booking-config'], queryFn: getBookingConfig })
-  const [saved, setSaved] = useState(false)
-
-  const [form, setForm] = useState({
-    is_enabled: true,
-    min_advance_hours: 2,
-    max_advance_days: 30,
-    min_cancel_hours: 24,
-    closed_weekdays: [0, 1] as number[],
-    closed_dates: [] as ChiusuraSalone[],
-    whatsapp_enabled: false,
-    whatsapp_reminder_hours: 24,
-    whatsapp_booking_message: '',
-    whatsapp_reminder_message: '',
+/** Chi ha orari in un giorno che qui è segnato chiuso: online quel giorno
+    si prenota lo stesso, perché contano gli orari di ognuno. */
+const aperteLoStesso = (collaboratori: Collaborator[], chiusi: number[]) =>
+  WEEKDAYS.filter(g => chiusi.includes(g.value)).flatMap(g => {
+    // Qui la domenica è 0, negli orari dei collaboratori il lunedì è 0.
+    const chi = collaboratori.filter(c => c.visible_online && c.schedules.some(
+      s => s.is_working && (s.day_of_week + 1) % 7 === g.value))
+    return chi.length ? [`${g.label} (${chi.map(c => c.first_name).join(', ')})`] : []
   })
 
-  useEffect(() => {
-    if (config) {
-      setForm({
-        is_enabled: config.is_enabled,
-        min_advance_hours: config.min_advance_hours,
-        max_advance_days: config.max_advance_days,
-        min_cancel_hours: config.min_cancel_hours,
-        closed_weekdays: config.closed_weekdays ?? [0, 1],
-        closed_dates: config.closed_dates ?? [],
-        whatsapp_enabled: config.whatsapp_enabled,
-        whatsapp_reminder_hours: config.whatsapp_reminder_hours,
-        whatsapp_booking_message: config.whatsapp_booking_message ?? '',
-        whatsapp_reminder_message: config.whatsapp_reminder_message ?? '',
-      })
-    }
-  }, [config])
+/**
+ * Il modulo si apre solo con la configurazione vera in mano. Prima partiva
+ * dai valori di fabbrica: con un caricamento lento o fallito, un «Salva»
+ * cancellava le chiusure e spegneva WhatsApp.
+ */
+export default function SettingsPage() {
+  const configQ = useQuery({ queryKey: ['booking-config'], queryFn: getBookingConfig })
+
+  if (configQ.data) return <ModuloImpostazioni config={configQ.data} />
+  return (
+    <div className="max-w-2xl space-y-5">
+      <PageHeader title="Impostazioni" />
+      {configQ.isLoading ? <SkeletonList rows={4} /> : <NonCaricato query={configQ} />}
+    </div>
+  )
+}
+
+function ModuloImpostazioni({ config }: { config: BookingConfig }) {
+  const qc = useQueryClient()
+  // Solo quello che si è toccato, sopra a quello che c'è sul server: così al
+  // salvataggio partono i campi cambiati, e un aggiornamento in sottofondo
+  // non cancella quello che si sta scrivendo.
+  const [toccati, setToccati] = useState<Partial<Impostazioni>>({})
+  const salvate = impostazioniDa(config)
+  const form: Impostazioni = { ...salvate, ...toccati }
+  const daSalvare = soloCambiati(salvate, form)
+  const cambiato = Object.keys(daSalvare).length > 0
+
+  const { data: collaboratori } = useQuery({
+    queryKey: ['collaborators-active'],
+    queryFn: () => getCollaborators({ active_only: true }),
+  })
+  const aperte = aperteLoStesso(collaboratori?.items ?? [], form.closed_weekdays)
 
   const updateMut = useMutation({
     mutationFn: updateBookingConfig,
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['booking-config'] })
+    onSuccess: (nuova) => {
+      qc.setQueryData(['booking-config'], nuova)
       qc.invalidateQueries({ queryKey: ['chiusure'] })
-      setSaved(true)
-      setTimeout(() => setSaved(false), 2500)
+      setToccati({})
     },
   })
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    updateMut.mutate({
-      ...form,
-      whatsapp_booking_message: form.whatsapp_booking_message || null,
-      whatsapp_reminder_message: form.whatsapp_reminder_message || null,
-    })
+    if (cambiato) updateMut.mutate(daSalvare)
   }
 
-  const set = <K extends keyof typeof form>(k: K, v: typeof form[K]) =>
-    setForm(prev => ({ ...prev, [k]: v }))
+  const set = <K extends keyof Impostazioni>(k: K, v: Impostazioni[K]) => {
+    if (!updateMut.isPending) updateMut.reset()
+    setToccati(prev => ({ ...prev, [k]: v }))
+  }
 
   return (
     <div className="max-w-2xl">
@@ -174,8 +182,15 @@ export default function SettingsPage() {
             })}
           </div>
           <p className="text-xs text-ink-3">
-            I giorni barrati sono chiusi: il calendario non li rende prenotabili.
+            I giorni barrati sono chiusi nel calendario del salone. Online contano gli
+            orari di ogni collaboratore, nella sua scheda «Orari».
           </p>
+          {aperte.length > 0 && (
+            <p className="text-[13px] text-foreground border-l-2 border-primary bg-primary/[0.08] px-3 py-2.5">
+              Le clienti possono ancora prenotare online: {aperte.join(', ')}. Per chiudere
+              davvero, togli quel giorno dagli orari in «Collaboratori».
+            </p>
+          )}
         </Section>
 
         <Section title="Chiusure per data">
@@ -207,7 +222,9 @@ export default function SettingsPage() {
 
               <p className="text-[13px] text-muted-foreground border-l-2 border-primary bg-primary/[0.08] px-3 py-2.5">
                 Variabili disponibili nei messaggi:{' '}
-                <code className="font-mono text-primary-dark">{PLACEHOLDER_VARS}</code>
+                <code className="font-mono text-primary-dark">{PLACEHOLDER_VARS}</code>.
+                Lasciando vuoto un messaggio si torna a quello predefinito. Se sul server
+                è impostato un modello approvato da WhatsApp, parte il testo del modello.
               </p>
 
               <Field
@@ -237,12 +254,17 @@ export default function SettingsPage() {
           )}
         </Section>
 
+        {updateMut.isError && (
+          <Errore>
+            {testoErrore(updateMut.error, 'Riprova fra un momento.')} Le modifiche non sono state salvate.
+          </Errore>
+        )}
         <div className="flex items-center gap-3">
-          <button type="submit" disabled={updateMut.isPending} className="btn-primary">
+          <button type="submit" disabled={!cambiato || updateMut.isPending} className="btn-primary disabled:opacity-50">
             {updateMut.isPending ? 'Salvataggio…' : 'Salva impostazioni'}
           </button>
-          {saved && (
-            <span className="flex items-center gap-1.5 text-sm text-primary-dark">
+          {updateMut.isSuccess && !cambiato && (
+            <span role="status" className="flex items-center gap-1.5 text-sm text-primary-dark">
               <Check className="w-4 h-4" /> Salvato
             </span>
           )}

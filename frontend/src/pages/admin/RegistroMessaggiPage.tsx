@@ -5,7 +5,7 @@ import { it } from 'date-fns/locale'
 import { Mail, MessageCircle, ScrollText } from 'lucide-react'
 import clsx from 'clsx'
 import {
-  PageHeader, SearchInput, Segmented, EmptyState, SkeletonList, Pagination,
+  PageHeader, SearchInput, Segmented, EmptyState, NonCaricato, SkeletonList, Pagination,
 } from '@/components/ui'
 import Sheet from '@/components/ui/Sheet'
 import { getRegistroMessaggi, getTipiMessaggio } from '@/services/api'
@@ -98,10 +98,11 @@ export default function RegistroMessaggiPage() {
     tipo: tipo || undefined,
     stato: stato || undefined,
   }
-  const { data, isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['registro-messaggi', page, filtri],
     queryFn: () => getRegistroMessaggi({ ...filtri, page, page_size: 50 }),
   })
+  const { data, isLoading } = elenco
   const voci = data?.items ?? []
   const filtrato = Boolean(termine || dal || al || canale || tipo || stato)
 
@@ -164,6 +165,8 @@ export default function RegistroMessaggiPage() {
 
       {isLoading ? (
         <SkeletonList rows={6} />
+      ) : !data ? (
+        <NonCaricato query={elenco} />
       ) : voci.length === 0 ? (
         <div className="panel">
           <EmptyState

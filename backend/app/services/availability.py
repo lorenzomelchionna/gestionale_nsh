@@ -1,7 +1,7 @@
 """
 Slot availability logic.
 
-A "slot" = slot_duration_minutes (default 30 min) block of time.
+A "slot" = MINUTI_SLOT (30 min) block of time.
 A service with duration_slots=2 occupies 2 consecutive slots = 60 min.
 
 **Due unità di misura, e non vanno mischiate.** Dentro questa funzione si
@@ -46,6 +46,22 @@ from app.utils.tempo import istante, minuti_salone
 #: restare uguale a `CLOSE_HOUR` del calendario (`CalendarPage.tsx`).
 CHIUSURA_PORTALE = time(19, 0)
 
+#: Quanto dura uno slot, in minuti: il passo della griglia e l'unità in cui
+#: sono scritte le durate dei servizi (`duration_slots`).
+#:
+#: Fisso, e non più letto dalle impostazioni: lì si poteva scegliere 15 o 60,
+#: ma i servizi restavano scritti in mezz'ore. Con 15 un servizio da un'ora si
+#: vendeva come mezz'ora, con 60 un appuntamento alle 10:30 non occupava né le
+#: 10 né le 11, con 0 il calcolo qui sotto non finiva mai.
+MINUTI_SLOT = 30
+
+#: Gli stati che tengono occupato il posto in agenda.
+OCCUPANO = (
+    AppointmentStatus.confirmed,
+    AppointmentStatus.pending,
+    AppointmentStatus.rescheduled,
+)
+
 
 def busy_slot_offsets(services: Sequence) -> List[int]:
     """Gli slot, contati dall'inizio dell'appuntamento, in cui il collaboratore
@@ -77,6 +93,66 @@ def busy_slot_offsets(services: Sequence) -> List[int]:
             offsets.extend(range(cursor + before + posa, cursor + total))
         cursor += total
     return offsets
+
+
+def tratti_occupati(
+    inizio: datetime, fine: datetime, servizi: Sequence,
+) -> List[tuple[datetime, datetime]]:
+    """I tratti in cui un appuntamento impegna davvero il collaboratore.
+
+    Le pose descrivono l'appuntamento solo se la somma dei servizi copre
+    esattamente la fascia prenotata. Uno allungato a mano dall'agenda, o senza
+    servizi collegati, non corrisponde più: lì si torna a occupare tutto, che
+    è la scelta prudente — meglio un buco non sfruttato che due clienti
+    sovrapposte.
+    """
+    slot = timedelta(minutes=MINUTI_SLOT)
+    if servizi and sum(s.duration_slots or 1 for s in servizi) * slot == fine - inizio:
+        return [
+            (inizio + off * slot, inizio + (off + 1) * slot)
+            for off in busy_slot_offsets(servizi)
+        ]
+    return [(inizio, fine)]
+
+
+async def sovrapposti(
+    db: AsyncSession, collaborator_id: int, inizio: datetime, fine: datetime,
+    servizi: Sequence, escludi: Sequence[int] = (),
+) -> List[Appointment]:
+    """Gli appuntamenti che impegnano il collaboratore negli stessi minuti.
+
+    Stesse regole di `get_available_slots`: contano gli stati che occupano e
+    non le pose. Chi salva dopo averla letta deve prima prendere
+    `blocca_agenda`, o due richieste insieme non si vedono.
+    """
+    candidati = (await db.execute(
+        select(Appointment)
+        .options(
+            selectinload(Appointment.client),
+            selectinload(Appointment.appointment_services)
+            .selectinload(AppointmentService.service),
+        )
+        .where(
+            Appointment.collaborator_id == collaborator_id,
+            Appointment.start_time < fine,
+            Appointment.end_time > inizio,
+            Appointment.status.in_(OCCUPANO),
+            Appointment.id.notin_(escludi),
+        )
+        .order_by(Appointment.start_time, Appointment.id)
+    )).scalars().all()
+    miei = tratti_occupati(inizio, fine, servizi)
+    return [
+        a for a in candidati
+        if any(
+            da < y and x < al
+            for da, al in miei
+            for x, y in tratti_occupati(
+                a.start_time, a.end_time,
+                [s.service for s in a.appointment_services if s.service is not None],
+            )
+        )
+    ]
 
 
 def salone_chiuso(cfg: Optional[BookingConfig], giorno: date) -> bool:
@@ -134,7 +210,7 @@ async def get_available_slots(
     # controllo della prenotazione, suggerimenti del gestionale.
     if salone_chiuso(cfg, target_date):
         return []
-    slot_minutes = cfg.slot_duration_minutes if cfg else 30
+    slot_minutes = MINUTI_SLOT
     min_advance_hours = cfg.min_advance_hours if cfg else 2
 
     # 2. Le fasce di lavoro del giorno.
@@ -246,11 +322,7 @@ async def get_available_slots(
                 # `<` e non `<=`: `day_end` è la mezzanotte del giorno dopo,
                 # che appartiene già a quel giorno.
                 Appointment.start_time < day_end,
-                Appointment.status.in_([
-                    AppointmentStatus.confirmed,
-                    AppointmentStatus.pending,
-                    AppointmentStatus.rescheduled,
-                ]),
+                Appointment.status.in_(OCCUPANO),
                 Appointment.id != exclude_appointment_id if exclude_appointment_id else True,
             )
         )
@@ -258,26 +330,13 @@ async def get_available_slots(
     booked = appt_result.scalars().all()
 
     for a in booked:
+        servizi = [s.service for s in a.appointment_services if s.service is not None]
         # `minuti_salone` e non `.hour`: `start_time` è un istante in UTC, e
         # leggerne l'ora così com'è lo collocherebbe una o due ore prima nella
         # griglia, cioè su slot che non sono i suoi.
-        start_min = minuti_salone(a.start_time)
-        end_min = minuti_salone(a.end_time)
-        span_minutes = end_min - start_min
-
-        servizi = [s.service for s in a.appointment_services if s.service is not None]
-        # Il pattern descrive questo appuntamento solo se la somma dei suoi
-        # servizi copre esattamente la fascia prenotata. Un appuntamento
-        # allungato a mano dall'agenda, o senza servizi collegati, non
-        # corrisponde più: lì si torna a occupare tutto, che è la scelta
-        # prudente — meglio un buco non sfruttato che due clienti sovrapposte.
-        durata_servizi = sum(s.duration_slots or 1 for s in servizi) * slot_minutes
-        if servizi and durata_servizi == span_minutes:
-            for off in busy_slot_offsets(servizi):
-                inizio = start_min + off * slot_minutes
-                occupati.append((inizio, inizio + slot_minutes))
-        else:
-            occupati.append((start_min, end_min))
+        for da, al in tratti_occupati(a.start_time, a.end_time, servizi):
+            inizio = minuti_salone(da)
+            occupati.append((inizio, inizio + int((al - da).total_seconds() // 60)))
 
     # 5. Generate all possible start slots within working hours
     now_utc = datetime.now(timezone.utc)

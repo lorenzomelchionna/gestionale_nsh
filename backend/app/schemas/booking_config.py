@@ -1,6 +1,8 @@
 from datetime import date, datetime
-from typing import Optional
-from pydantic import BaseModel, Field, model_validator
+from typing import Annotated, Optional
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.services.availability import MINUTI_SLOT
 
 
 class ChiusuraSalone(BaseModel):
@@ -21,18 +23,28 @@ class ChiusuraSalone(BaseModel):
 
 class BookingConfigUpdate(BaseModel):
     is_enabled: bool | None = None
-    min_advance_hours: int | None = None
-    max_advance_days: int | None = None
-    min_cancel_hours: int | None = None
+    # Gli stessi limiti dei campi nella pagina Impostazioni.
+    min_advance_hours: int | None = Field(None, ge=0, le=72)
+    max_advance_days: int | None = Field(None, ge=1, le=365)
+    min_cancel_hours: int | None = Field(None, ge=0, le=168)
     slot_duration_minutes: int | None = None
-    closed_weekdays: list[int] | None = None
+    closed_weekdays: list[Annotated[int, Field(ge=0, le=6)]] | None = None
     # Il tetto evita che un errore nella pagina — o una richiesta scritta a
     # mano — riempia la configurazione che ogni calcolo di disponibilità legge.
     closed_dates: list[ChiusuraSalone] | None = Field(None, max_length=200)
     whatsapp_enabled: bool | None = None
-    whatsapp_reminder_hours: int | None = None
+    whatsapp_reminder_hours: int | None = Field(None, ge=1, le=168)
     whatsapp_booking_message: Optional[str] = None
     whatsapp_reminder_message: Optional[str] = None
+
+    # Il campo resta per le pagine aperte prima dell'aggiornamento, che lo
+    # mandano ancora. La durata è una sola: vedi `MINUTI_SLOT`.
+    @field_validator("slot_duration_minutes")
+    @classmethod
+    def _mezz_ora(cls, v: int | None) -> int | None:
+        if v not in (None, MINUTI_SLOT):
+            raise ValueError(f"Gli slot durano {MINUTI_SLOT} minuti")
+        return v
 
 
 class BookingConfigOut(BaseModel):

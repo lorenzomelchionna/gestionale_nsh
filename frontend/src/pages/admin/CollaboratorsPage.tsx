@@ -10,7 +10,7 @@ import {
 import type { Collaborator, CollaboratorSchedule, Absence, AbsenceType, ExtraWorkDay } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import Conferma from '@/components/admin/Conferma'
-import { testoErrore } from '@/utils/errori'
+import { motivoErrore, testoErrore } from '@/utils/errori'
 import { PageHeader } from '@/components/ui'
 import { Toggle } from './ServicesPage'
 import clsx from 'clsx'
@@ -72,7 +72,17 @@ export default function CollaboratorsPage() {
   const inv = () => qc.invalidateQueries({ queryKey: ['collaborators'] })
 
   const createMut = useMutation({ mutationFn: createCollaborator, onSuccess: () => { inv(); setShowForm(false) } })
-  const updateMut = useMutation({ mutationFn: ({ id, data }: any) => updateCollaborator(id, data), onSuccess: () => { inv(); setShowForm(false) } })
+  const updateMut = useMutation({
+    mutationFn: ({ id, data, comunque }: { id: number; data: Partial<Collaborator>; comunque?: boolean }) =>
+      updateCollaborator(id, data, comunque),
+    onSuccess: () => {
+      inv()
+      qc.invalidateQueries({ queryKey: ['collaborators-active'] })
+      setShowForm(false)
+    },
+  })
+  const erroreForm = selected ? updateMut.error : createMut.error
+  const restano = updateMut.isError && motivoErrore(updateMut.error) === 'appuntamenti_futuri'
   const schedMut = useMutation({ mutationFn: ({ id, s }: any) => updateCollaboratorSchedule(id, s), onSuccess: inv })
   const svcsMut = useMutation({ mutationFn: ({ id, ids }: any) => updateCollaboratorServices(id, ids), onSuccess: inv })
   const orderMut = useMutation({
@@ -165,17 +175,68 @@ export default function CollaboratorsPage() {
       {showForm && (
         <CollaboratorFormModal
           collaborator={selected ?? undefined}
-          onClose={() => setShowForm(false)}
+          onClose={() => { setShowForm(false); updateMut.reset(); createMut.reset() }}
           onSave={(data) => selected
             ? updateMut.mutate({ id: selected.id, data })
             : createMut.mutate(data)
           }
           loading={createMut.isPending || updateMut.isPending}
+          errore={erroreForm && !restano
+            ? testoErrore(erroreForm, 'Salvataggio non riuscito.') : null}
         />
+      )}
+
+      {/* Resta montata durante il secondo invio: `isError` si spegne appena
+          parte, e sparirebbe prima di sapere com'è andata. */}
+      {(restano || (updateMut.isPending && updateMut.variables.comunque)) && (
+        <Conferma
+          titolo="Disattivare lo stesso?"
+          azione="Disattiva"
+          inCorso={updateMut.isPending}
+          onConferma={() => {
+            const v = updateMut.variables
+            if (v) updateMut.mutate({ ...v, comunque: true })
+          }}
+          onClose={() => updateMut.reset()}
+        >
+          {restano && <p>{testoErrore(updateMut.error, '')}</p>}
+          <p>
+            Le clienti non vengono avvisate. Gli appuntamenti restano nel calendario, nella
+            sua colonna, finché non li sposti a qualcun altro o li annulli.
+          </p>
+        </Conferma>
       )}
     </div>
   )
 }
+
+type Fascia = { start: string; end: string }
+const GIORNATA: Fascia = { start: '08:00', end: '19:00' }
+
+/** I sette giorni con le loro fasce, come sono sul server: chi fa la pausa
+    pranzo ne ha due, un giorno senza fasce è di riposo. */
+const turniDi = (schedules: CollaboratorSchedule[]): Fascia[][] =>
+  DAYS.map((_, giorno) => schedules
+    .flatMap(s => s.day_of_week === giorno && s.is_working && s.start_time && s.end_time
+      ? [{ start: s.start_time.slice(0, 5), end: s.end_time.slice(0, 5) }] : [])
+    .sort((a, b) => a.start.localeCompare(b.start)))
+
+/** La stessa giornata spezzata a pranzo, se ci sta; se no una fascia vuota
+    dopo, da riempire. */
+const conPausa = (f: Fascia): Fascia[] =>
+  f.start < '13:00' && f.end > '14:00'
+    ? [{ start: f.start, end: '13:00' }, { start: '14:00', end: f.end }]
+    : [f, { start: f.end, end: '' }]
+
+/** Toglie l'ultima pausa: la fascia prima arriva fino a dove finiva l'altra. */
+const senzaPausa = (fasce: Fascia[]): Fascia[] => {
+  const [prima, dopo] = fasce.slice(-2)
+  return [...fasce.slice(0, -2), { start: prima.start, end: dopo.end || prima.end }]
+}
+
+/** Stringhe «HH:mm»: il confronto testuale le ordina. */
+const fasceValide = (fasce: Fascia[]) =>
+  fasce.every((f, i) => f.start < f.end && (i === 0 || fasce[i - 1].end <= f.start))
 
 function CollaboratorCard({ collaborator: c, services, onEdit, onUpdateSchedule, onUpdateServices }: {
   collaborator: Collaborator
@@ -185,29 +246,24 @@ function CollaboratorCard({ collaborator: c, services, onEdit, onUpdateSchedule,
   onUpdateServices: (ids: number[]) => void
 }) {
   const [tab, setTab] = useState<'info' | 'schedule' | 'services' | 'vacations' | 'extra'>('info')
-  const [schedules, setSchedules] = useState<Record<number, { start: string; end: string; working: boolean }>>(
-    Object.fromEntries(
-      DAYS.map((_, i) => {
-        const s = c.schedules.find(s => s.day_of_week === i)
-        return [i, {
-          start: s?.start_time?.slice(0, 5) ?? '08:00',
-          end: s?.end_time?.slice(0, 5) ?? '19:00',
-          working: s?.is_working ?? (i < 6),
-        }]
-      })
-    )
-  )
+  const [turni, setTurni] = useState(() => turniDi(c.schedules))
   const [selectedServices, setSelectedServices] = useState<number[]>(c.service_ids)
 
+  const cambiaFascia = (giorno: number, n: number, pezzo: Partial<Fascia>) =>
+    setTurni(t => t.map((fasce, g) => g === giorno
+      ? fasce.map((f, i) => (i === n ? { ...f, ...pezzo } : f)) : fasce))
+  const setFasce = (giorno: number, fasce: Fascia[]) =>
+    setTurni(t => t.map((prima, g) => (g === giorno ? fasce : prima)))
+  const giornoSbagliato = turni.findIndex(f => !fasceValide(f))
+
   const saveSchedules = () => {
-    onUpdateSchedule(
-      Object.entries(schedules).map(([day, s]) => ({
-        day_of_week: Number(day),
-        start_time: s.working ? s.start : undefined,
-        end_time: s.working ? s.end : undefined,
-        is_working: s.working,
-      }))
-    )
+    onUpdateSchedule(turni.flatMap((fasce, giorno): Partial<CollaboratorSchedule>[] =>
+      fasce.length === 0
+        ? [{ day_of_week: giorno, is_working: false }]
+        : fasce.map(f => ({
+            day_of_week: giorno, start_time: f.start, end_time: f.end, is_working: true,
+          }))
+    ))
   }
 
   // "Assenze", not "Ferie": the tab holds hourly permits and sick days too,
@@ -287,39 +343,68 @@ function CollaboratorCard({ collaborator: c, services, onEdit, onUpdateSchedule,
             down the column reads the shift pattern. */}
         {tab === 'schedule' && (
           <div>
+            {c.schedules.length === 0 && (
+              <p className="text-[13px] text-foreground border-l-2 border-primary bg-primary/[0.08] px-3 py-2.5 mb-3">
+                Nessun orario impostato: finché non lo salvi, dal portale non si può
+                prenotare con {c.first_name}.
+              </p>
+            )}
             <div className="divide-y divide-rule-soft border-y border-rule-soft">
               {DAYS.map((day, i) => (
-                <div key={i} className="flex items-center gap-2.5 py-1.5">
-                  <SquareCheck
-                    checked={schedules[i].working}
-                    onChange={e => setSchedules(s => ({ ...s, [i]: { ...s[i], working: e.target.checked } }))}
-                  />
-                  <span className="kicker w-8 shrink-0">{day}</span>
-                  {schedules[i].working ? (
-                    <div className="ml-auto flex items-center gap-1.5">
-                      <input
-                        type="time"
-                        className={TIME_FIELD}
-                        value={schedules[i].start}
-                        onChange={e => setSchedules(s => ({ ...s, [i]: { ...s[i], start: e.target.value } }))}
-                      />
-                      <span className="text-ink-3">–</span>
-                      <input
-                        type="time"
-                        className={TIME_FIELD}
-                        value={schedules[i].end}
-                        onChange={e => setSchedules(s => ({ ...s, [i]: { ...s[i], end: e.target.value } }))}
-                      />
-                    </div>
-                  ) : (
-                    /* A day off still gets its line, so the seven rows stay
-                       aligned as a timetable rather than collapsing. */
-                    <span className="ml-auto text-[13px] text-ink-3">–</span>
-                  )}
+                <div key={i} className="flex items-start gap-2.5 py-1.5">
+                  <span className="flex items-center gap-2.5 h-8">
+                    <SquareCheck
+                      aria-label={`${day}: lavora`}
+                      checked={turni[i].length > 0}
+                      onChange={e => setFasce(i, e.target.checked ? [GIORNATA] : [])}
+                    />
+                    <span className="kicker w-8 shrink-0">{day}</span>
+                  </span>
+                  <div className="ml-auto space-y-1.5">
+                    {turni[i].map((f, n) => (
+                      <div key={n} className="flex items-center justify-end gap-1.5">
+                        <input
+                          type="time"
+                          aria-label={`${day}, inizio${n > 0 ? ' dopo la pausa' : ''}`}
+                          className={TIME_FIELD}
+                          value={f.start}
+                          onChange={e => cambiaFascia(i, n, { start: e.target.value })}
+                        />
+                        <span className="text-ink-3">–</span>
+                        <input
+                          type="time"
+                          aria-label={`${day}, fine${n > 0 ? ' dopo la pausa' : ''}`}
+                          className={TIME_FIELD}
+                          value={f.end}
+                          onChange={e => cambiaFascia(i, n, { end: e.target.value })}
+                        />
+                      </div>
+                    ))}
+                    {turni[i].length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setFasce(i, turni[i].length > 1 ? senzaPausa(turni[i]) : conPausa(turni[i][0]))}
+                        className="block ml-auto text-[12px] text-primary-dark hover:underline"
+                        aria-label={`${day}: ${turni[i].length > 1 ? 'togli la pausa' : 'aggiungi una pausa'}`}
+                      >
+                        {turni[i].length > 1 ? 'Togli la pausa' : '+ Pausa'}
+                      </button>
+                    )}
+                    {/* A day off still gets its line, so the seven rows stay
+                        aligned as a timetable rather than collapsing. */}
+                    {turni[i].length === 0 && (
+                      <span className="flex items-center h-8 text-[13px] text-ink-3">–</span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
-            <button onClick={saveSchedules} className="btn-primary btn-sm w-full mt-3">
+            {giornoSbagliato >= 0 && (
+              <p role="alert" className="text-[13px] text-danger mt-2">
+                {DAYS[giornoSbagliato]}: ogni fascia deve finire dopo l'inizio e cominciare dopo la precedente.
+              </p>
+            )}
+            <button onClick={saveSchedules} disabled={giornoSbagliato >= 0} className="disabled:opacity-50 btn-primary btn-sm w-full mt-3">
               Salva orari
             </button>
           </div>
@@ -737,11 +822,12 @@ function ExtraDaysTab({ collaboratorId }: { collaboratorId: number }) {
   )
 }
 
-function CollaboratorFormModal({ collaborator, onClose, onSave, loading }: {
+function CollaboratorFormModal({ collaborator, onClose, onSave, loading, errore }: {
   collaborator?: Collaborator
   onClose: () => void
   onSave: (data: Partial<Collaborator>) => void
   loading: boolean
+  errore: string | null
 }) {
   const [form, setForm] = useState({
     first_name: collaborator?.first_name ?? '',
@@ -768,7 +854,12 @@ function CollaboratorFormModal({ collaborator, onClose, onSave, loading }: {
     >
       <form
         id="collab-form"
-        onSubmit={(e) => { e.preventDefault(); onSave(form) }}
+        onSubmit={(e) => {
+          e.preventDefault()
+          // Vuoto non è un indirizzo: il server lo rifiuta, e senza email non si
+          // riusciva a creare nessuno.
+          onSave({ ...form, email: form.email.trim() || null, phone: form.phone.trim() || null })
+        }}
         className="space-y-4"
       >
         <div className="grid grid-cols-2 gap-3">
@@ -831,6 +922,7 @@ function CollaboratorFormModal({ collaborator, onClose, onSave, loading }: {
             onChange={v => setForm({ ...form, is_active: v })}
           />
         </div>
+        {errore && <p role="alert" className="text-sm text-danger">{errore}</p>}
       </form>
     </Sheet>
   )

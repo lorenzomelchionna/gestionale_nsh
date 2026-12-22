@@ -22,11 +22,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.booking_config import BookingConfig
+
+#: Dopo quanto si chiude da sola una richiesta rimasta senza risposta.
+GIORNI_SCADENZA = 7
 
 APERTE = (AppointmentStatus.pending, AppointmentStatus.rescheduled)
 FINITI = (AppointmentStatus.completed, AppointmentStatus.cancelled, AppointmentStatus.rejected)
@@ -75,6 +78,25 @@ async def annulla_richieste_aperte(db: AsyncSession, originale: Appointment) -> 
         r.alternative_time = None
         r.rejection_reason = "L'appuntamento da modificare è stato annullato."
     return chiuse
+
+
+async def chiudi_scadute(db: AsyncSession) -> int:
+    """Annulla le richieste mai confermate il cui giorno è passato da un pezzo.
+
+    Una settimana e non subito: chi in salone si è dimenticato di confermare
+    una cliente poi venuta davvero deve poterlo ancora fare, e incassarla.
+    Nessun avviso: a quel punto non c'è più niente da dire.
+    """
+    limite = datetime.now(timezone.utc) - timedelta(days=GIORNI_SCADENZA)
+    esito = await db.execute(
+        update(Appointment)
+        .where(Appointment.status == AppointmentStatus.pending, Appointment.start_time < limite)
+        .values(
+            status=AppointmentStatus.cancelled,
+            rejection_reason="Richiesta scaduta: il giorno è passato senza una risposta.",
+        )
+    )
+    return esito.rowcount
 
 
 async def applica_sostituzione(db: AsyncSession, nuovo: Appointment) -> Optional[Appointment]:

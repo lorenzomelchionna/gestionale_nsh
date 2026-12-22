@@ -26,7 +26,7 @@ from app.dependencies import bearer_facoltativo, get_current_client, get_client_
 from app.services import modifiche
 from app.utils.tempo import istante, oggi_salone
 from app.services.availability import (
-    CHIUSURA_PORTALE, blocca_agenda, busy_slot_offsets, get_available_slots,
+    CHIUSURA_PORTALE, MINUTI_SLOT, blocca_agenda, busy_slot_offsets, get_available_slots,
 )
 
 router = APIRouter(prefix="", tags=["Public Booking"])
@@ -450,17 +450,22 @@ async def valida_prenotazione(
 
     # Derived, never accepted: end_time from the browser is what let a booking
     # claim a whole day.
-    slot_minutes = cfg.slot_duration_minutes if cfg else 30
-    end = start + timedelta(minutes=duration_slots * slot_minutes)
+    end = start + timedelta(minutes=duration_slots * MINUTI_SLOT)
     return services, start, end
 
 
 async def controlla_richieste_in_attesa(db: AsyncSession, client: Client) -> None:
-    """Il tetto alle richieste ancora senza risposta, per scheda."""
+    """Il tetto alle richieste ancora senza risposta, per scheda.
+
+    Solo quelle future: una richiesta a cui il salone non ha mai risposto
+    resta «in attesa» anche dopo il suo giorno, e tre così bloccavano la
+    cliente per sempre.
+    """
     pending_count = (await db.execute(
         select(func.count()).select_from(Appointment).where(
             Appointment.client_id == client.id,
             Appointment.status == AppointmentStatus.pending,
+            Appointment.start_time > datetime.now(timezone.utc),
         )
     )).scalar_one()
     if pending_count >= MAX_PENDING_PER_CLIENT:
@@ -573,7 +578,8 @@ async def my_appointments(
     out = []
     for a in appointments:
         p = PortalAppointmentOut.from_appointment(a)
-        p.change_deadline = await modifiche.scadenza_modifiche(db, a)
+        if a.status != AppointmentStatus.pending:
+            p.change_deadline = await modifiche.scadenza_modifiche(db, a)
         out.append(p)
     return out
 
@@ -665,7 +671,10 @@ async def cancel_my_appointment(
     if appt.status in modifiche.FINITI:
         raise HTTPException(status_code=400, detail="Impossibile cancellare questo appuntamento")
 
-    await modifiche.controlla_preavviso(db, appt, "Cancellazione")
+    # Il preavviso protegge un posto promesso. Una richiesta che il salone non
+    # ha ancora confermato si ritira sempre.
+    if appt.status != AppointmentStatus.pending:
+        await modifiche.controlla_preavviso(db, appt, "Cancellazione")
 
     # Deciso prima di cambiare lo stato: dopo, sono tutti «annullati».
     tipo = (

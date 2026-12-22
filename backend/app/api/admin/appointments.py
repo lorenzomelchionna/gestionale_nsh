@@ -2,7 +2,7 @@ import logging
 from typing import Annotated, List, Optional
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_
 from app.database import get_db
@@ -27,7 +27,7 @@ from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
 from app.utils.notifications import avvisi_su_whatsapp
 from app.utils.tempo import istante, istante_da_ingresso, oggi_salone, ora_salone
-from app.services.availability import salone_chiuso
+from app.services.availability import blocca_agenda, salone_chiuso, sovrapposti
 from app.services.esporta import ESCLUSI, foglio_appuntamenti
 from app.audit import CHIUSURA_FORZATA, ESPORTAZIONE, evento
 from datetime import time as ora_del_giorno
@@ -246,6 +246,48 @@ async def _controlla_chiusura(
     )
 
 
+# Lo chiede chi chiama, e non è il comportamento di sempre: le app già
+# installate avvisano da sole e contano sul fatto che il server non rifiuti.
+ControllaSovrapposizioni = Annotated[bool, Query(
+    description="Rifiuta con 409 (`motivo`: `sovrapposizione`) se la persona è già "
+                "impegnata a quell'ora; senza, l'appuntamento si salva comunque",
+)]
+
+
+async def _sovrapposizione(
+    db: AsyncSession, collaborator_id: int, inizio: datetime, fine: datetime,
+    servizi: List[Service], escludi: List[int], controlla: bool,
+) -> Optional[JSONResponse]:
+    """Mette in fila chi tocca la stessa agenda e, se chiesto, dice con chi si
+    accavalla.
+
+    Il salone può incastrare due clienti di proposito, quindi non è un divieto:
+    chi riceve il 409 rimanda la richiesta senza il controllo. Il blocco invece
+    si prende sempre, altrimenti una prenotazione dal portale nello stesso
+    istante non vedrebbe questo appuntamento.
+
+    `motivo` accanto a `detail` distingue questo 409 da quello del salone
+    chiuso, che si forza in un altro modo.
+    """
+    inizio, fine = istante_da_ingresso(inizio), istante_da_ingresso(fine)
+    await blocca_agenda(db, collaborator_id, ora_salone(inizio).date())
+    if not controlla:
+        return None
+    altri = await sovrapposti(db, collaborator_id, inizio, fine, servizi, escludi)
+    if not altri:
+        return None
+    chi = await db.get(Collaborator, collaborator_id)
+    elenco = ", ".join(
+        f"{a.client.first_name} {a.client.last_name} "
+        f"({ora_salone(a.start_time):%H:%M}–{ora_salone(a.end_time):%H:%M})"
+        for a in altri
+    )
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={"detail": f"{chi.first_name} ha già {elenco}.", "motivo": "sovrapposizione"},
+    )
+
+
 @router.post("", response_model=AppointmentOutWithNames, status_code=status.HTTP_201_CREATED)
 async def create_appointment(
     payload: AppointmentCreate,
@@ -253,6 +295,7 @@ async def create_appointment(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
     forza_chiusura: ForzaChiusura = False,
+    controlla_sovrapposizioni: ControllaSovrapposizioni = False,
 ):
     await _controlla_chiusura(db, payload.start_time, current_user, forza_chiusura)
     # Validate services exist
@@ -263,6 +306,13 @@ async def create_appointment(
         if not svc:
             raise HTTPException(status_code=400, detail=f"Servizio {sid} non trovato")
         services.append(svc)
+
+    conflitto = await _sovrapposizione(
+        db, payload.collaborator_id, payload.start_time, payload.end_time,
+        services, [], controlla_sovrapposizioni,
+    )
+    if conflitto is not None:
+        return conflitto
 
     appt = Appointment(
         client_id=payload.client_id,
@@ -309,7 +359,13 @@ async def update_appointment(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
     forza_chiusura: ForzaChiusura = False,
+    controlla_sovrapposizioni: ControllaSovrapposizioni = False,
 ):
+    # La riga prima dell'agenda, come fa la cliente che chiede una modifica:
+    # presi in ordine opposto, i due blocchi si aspetterebbero a vicenda.
+    await db.execute(
+        select(Appointment.id).where(Appointment.id == appointment_id).with_for_update()
+    )
     a = await _load_appointment(db, appointment_id)
     dati = payload.model_dump(exclude_unset=True, exclude={"service_ids"})
     # Solo se cambia giorno: correggere le note di un appuntamento già preso
@@ -318,6 +374,22 @@ async def update_appointment(
         nuovo = ora_salone(istante_da_ingresso(dati["start_time"])).date()
         if nuovo != ora_salone(a.start_time).date():
             await _controlla_chiusura(db, dati["start_time"], current_user, forza_chiusura)
+    chi = dati.get("collaborator_id") or a.collaborator_id
+    inizio = istante_da_ingresso(dati.get("start_time") or a.start_time)
+    fine = istante_da_ingresso(dati.get("end_time") or a.end_time)
+    # Restando dentro il proprio posto («Termina prima», una nota) non si può
+    # finire addosso a nessuno che non ci fosse già.
+    if chi != a.collaborator_id or inizio < a.start_time or fine > a.end_time:
+        conflitto = await _sovrapposizione(
+            db, chi, inizio, fine,
+            [s.service for s in a.appointment_services if s.service is not None],
+            # Una modifica chiesta dalla cliente non si scontra con
+            # l'appuntamento che sostituirà.
+            [i for i in (a.id, a.replaces_appointment_id) if i is not None],
+            controlla_sovrapposizioni,
+        )
+        if conflitto is not None:
+            return conflitto
     # Se l'orario cambia, il promemoria già mandato era per l'orario vecchio:
     # senza questo, `reminder_sent` restava `True` e per il nuovo orario non
     # ne sarebbe partito uno nuovo — silenzioso, perché la modifica va comunque

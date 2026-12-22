@@ -1,9 +1,12 @@
+from datetime import datetime, timezone
 from typing import Annotated, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from app.database import get_db
+from app.models.appointment import Appointment
 from app.models.collaborator import Collaborator, CollaboratorSchedule, CollaboratorService
 from app.models.service import Service
 from app.models.user import User
@@ -13,6 +16,8 @@ from app.schemas.collaborator import (
 )
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
+from app.services.availability import OCCUPANO
+from app.utils.tempo import ora_salone
 
 router = APIRouter(prefix="/collaborators", tags=["Collaborators"])
 
@@ -118,12 +123,49 @@ async def get_collaborator(
     return _build_out(collab)
 
 
+AncheConAppuntamenti = Annotated[bool, Query(
+    description="Disattiva anche se ha appuntamenti futuri aperti",
+)]
+
+
+async def _appuntamenti_aperti(db: AsyncSession, collab: Collaborator) -> Optional[JSONResponse]:
+    """Un 409 che dice quanti appuntamenti futuri resterebbero senza nessuno.
+
+    Disattivare toglie la persona dal portale ma non tocca la sua agenda: le
+    clienti già prenotate si presenterebbero lo stesso, e finora non lo diceva
+    nessuno. `quanti` e `motivo` accanto a `detail` per la pagina.
+    """
+    quanti, primo = (await db.execute(
+        select(func.count(), func.min(Appointment.start_time)).where(
+            Appointment.collaborator_id == collab.id,
+            Appointment.start_time > datetime.now(timezone.utc),
+            Appointment.status.in_(OCCUPANO),
+        )
+    )).one()
+    if not quanti:
+        return None
+    quando = f"{ora_salone(primo):%d/%m/%Y alle %H:%M}"
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "detail": (
+                f"{collab.first_name} ha ancora un appuntamento il {quando}."
+                if quanti == 1 else
+                f"{collab.first_name} ha ancora {quanti} appuntamenti, il primo il {quando}."
+            ),
+            "motivo": "appuntamenti_futuri",
+            "quanti": quanti,
+        },
+    )
+
+
 @router.put("/{collaborator_id}", response_model=CollaboratorOut)
 async def update_collaborator(
     collaborator_id: int,
     payload: CollaboratorUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
+    anche_con_appuntamenti: AncheConAppuntamenti = False,
 ):
     result = await db.execute(
         select(Collaborator)
@@ -133,6 +175,11 @@ async def update_collaborator(
     collab = result.scalar_one_or_none()
     if not collab:
         raise HTTPException(status_code=404, detail="Collaboratore non trovato")
+
+    if collab.is_active and payload.is_active is False and not anche_con_appuntamenti:
+        avviso = await _appuntamenti_aperti(db, collab)
+        if avviso is not None:
+            return avviso
 
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(collab, field, value)
@@ -145,11 +192,16 @@ async def delete_collaborator(
     collaborator_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
+    anche_con_appuntamenti: AncheConAppuntamenti = False,
 ):
     result = await db.execute(select(Collaborator).where(Collaborator.id == collaborator_id))
     collab = result.scalar_one_or_none()
     if not collab:
         raise HTTPException(status_code=404, detail="Collaboratore non trovato")
+    if collab.is_active and not anche_con_appuntamenti:
+        avviso = await _appuntamenti_aperti(db, collab)
+        if avviso is not None:
+            return avviso
     collab.is_active = False  # Soft delete
 
 

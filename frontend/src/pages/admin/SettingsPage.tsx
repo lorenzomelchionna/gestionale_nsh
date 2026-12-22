@@ -63,7 +63,6 @@ export default function SettingsPage() {
     min_advance_hours: 2,
     max_advance_days: 30,
     min_cancel_hours: 24,
-    slot_duration_minutes: 30,
     closed_weekdays: [0, 1] as number[],
     closed_dates: [] as ChiusuraSalone[],
     whatsapp_enabled: false,
@@ -79,7 +78,6 @@ export default function SettingsPage() {
         min_advance_hours: config.min_advance_hours,
         max_advance_days: config.max_advance_days,
         min_cancel_hours: config.min_cancel_hours,
-        slot_duration_minutes: config.slot_duration_minutes,
         closed_weekdays: config.closed_weekdays ?? [0, 1],
         closed_dates: config.closed_dates ?? [],
         whatsapp_enabled: config.whatsapp_enabled,
@@ -142,14 +140,6 @@ export default function SettingsPage() {
               <input className="input tabular-nums" type="number" min="0" max="168"
                 value={form.min_cancel_hours}
                 onChange={e => set('min_cancel_hours', Number(e.target.value))} />
-            </Field>
-            <Field label="Durata slot (minuti)">
-              <select className="input" value={form.slot_duration_minutes}
-                onChange={e => set('slot_duration_minutes', Number(e.target.value))}>
-                <option value="15">15 minuti</option>
-                <option value="30">30 minuti</option>
-                <option value="60">60 minuti</option>
-              </select>
             </Field>
           </div>
         </Section>

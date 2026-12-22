@@ -18,7 +18,7 @@ from app.rate_limit import limiter, per_email
 from app.models.client import Client, ClientAccount
 from app.models.user import User
 from app.schemas.client import (
-    ClientRegister, ClientLoginRequest, PasswordResetRequest, PasswordReset,
+    ClientRegister, ClientLoginRequest, DatiRegistrazione, PasswordResetRequest, PasswordReset,
     EmailVerification, PhoneChange, PhoneChangeResult, PhoneVerification,
     PhoneVerificationRequired, PhoneResendResult, ResendResult, VerificationRequired,
 )
@@ -132,6 +132,12 @@ async def register(
         # An unverified account proves nothing about who owns the address, so it
         # must not be able to hold it hostage: whoever registers next takes it
         # over and gets the new code. Only the mailbox owner can finish.
+        #
+        # Nome, numero e data di nascita di questo secondo tentativo **non** si
+        # scrivono qui: chiunque conosca l'indirizzo potrebbe mettere il
+        # proprio cellulare sulla scheda di un'altra, e ricevere il codice
+        # WhatsApp che apre l'account. Valgono quelli che arrivano insieme al
+        # codice email (`_applica_dati`), password compresa.
         existing.password_hash = await hash_password(payload.password)
         sent = await _send_code(db, existing, payload.first_name)
         # Registrarsi di nuovo su un indirizzo non verificato **riscrive la
@@ -183,6 +189,41 @@ async def register(
     return VerificationRequired(email=account.email, email_sent=sent)
 
 
+async def _applica_dati(
+    db: AsyncSession, account: ClientAccount, dati: DatiRegistrazione
+) -> None:
+    """Vale quello che ha scritto chi ha il codice, non l'ultimo che si è
+    registrato con questo indirizzo.
+
+    Registrarsi di nuovo su un indirizzo non ancora confermato riscrive la
+    password, ed è voluto. Ma fra la registrazione e il codice poteva farlo un
+    estraneo che conosce solo l'email: la cliente inseriva il *suo* codice e
+    confermava un account con la password dell'altro. Il codice arriva solo
+    nella casella, quindi chi lo presenta è l'unico a poter dire password,
+    nome e numero — anche se ha corretto un errore rifacendo la registrazione.
+    """
+    if not await verify_password(dati.password, account.password_hash):
+        account.password_hash = await hash_password(dati.password)
+        # Una registrazione rifatta con un'altra password, o qualcuno che ci
+        # ha provato: da qui in poi non conta più, ma resta scritto.
+        evento(
+            REGISTRAZIONE, logging.WARNING, id_account=account.id,
+            email=maschera_email(account.email), tipo="password_di_un_altro_tentativo",
+        )
+
+    scheda = (await db.execute(
+        select(Client).where(Client.account_id == account.id)
+    )).scalar_one_or_none()
+    if scheda is None:
+        return
+    for campo in ("first_name", "last_name", "phone", "birth_date"):
+        valore = getattr(dati, campo)
+        if isinstance(valore, str):
+            valore = valore.strip()
+        if valore:
+            setattr(scheda, campo, valore)
+
+
 async def _adopt_salon_record(db: AsyncSession, account: ClientAccount) -> None:
     """Fold the sign-up row into the salon's own record, if they are the same person.
 
@@ -192,6 +233,9 @@ async def _adopt_salon_record(db: AsyncSession, account: ClientAccount) -> None:
     type someone else's, and doing so is what used to hand over a stranger's
     history. It becomes proof one step later, with the WhatsApp code — which
     is where `_collega_per_telefono` matches on it.
+
+    Solo schede attive: una eliminata, o già unita a un'altra, non la vede più
+    nessuno, e l'account ci finirebbe dentro senza poter prenotare.
 
     Only an unclaimed record is adopted. Two people can legitimately share a
     number or an old address — a couple, a mother and daughter — and whoever
@@ -212,7 +256,11 @@ async def _adopt_salon_record(db: AsyncSession, account: ClientAccount) -> None:
 
     salon_record = (await db.execute(
         select(Client)
-        .where(Client.email == account.email, Client.account_id.is_(None))
+        .where(
+            Client.email == account.email,
+            Client.account_id.is_(None),
+            Client.is_active == True,  # noqa: E712 — confronto SQL
+        )
         .order_by(Client.id)
         .limit(1)
     )).scalar_one_or_none()
@@ -305,7 +353,9 @@ async def _collega_per_telefono(db: AsyncSession, account: ClientAccount) -> Non
         return
 
     tutte = [propria, *sue]
-    superstite = min(tutte, key=lambda c: c.id)
+    # Fra le attive: la propria può essere stata eliminata dal salone mentre la
+    # registrazione era a metà, e unirci dentro quella buona la nasconderebbe.
+    superstite = min((c for c in tutte if c.is_active), key=lambda c: c.id)
     for altra in tutte:
         if altra.id != superstite.id:
             await client_merge.esegui(db, superstite.id, altra.id)
@@ -361,6 +411,9 @@ async def verify_email(
             motivo="codice_non_valido",
         )
         raise HTTPException(status_code=400, detail=e.detail)
+
+    if payload.dati is not None:
+        await _applica_dati(db, account, payload.dati)
 
     # The address is proven from here on, which is the only moment at which it
     # is safe to attach this account to a record the salon already had.

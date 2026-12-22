@@ -149,9 +149,20 @@ export interface PhoneVerificationRequired {
     già il telefono verificato (registrato prima di questo passo, o già
     completato) la prende qui; altrimenti la risposta dice di passare a
     `verifyPhone`. */
-export const verifyEmail = (email: string, code: string) =>
+/** Quello che ha scritto chi sta inserendo il codice. Va insieme al codice
+    perché il server tenga questi dati e non quelli dell'ultimo che si è
+    registrato con lo stesso indirizzo. */
+export interface DatiRegistrazione {
+  password: string
+  first_name?: string
+  last_name?: string
+  phone?: string
+  birth_date?: string
+}
+
+export const verifyEmail = (email: string, code: string, dati?: DatiRegistrazione) =>
   publicApi
-    .post<TokenResponse | PhoneVerificationRequired>('/auth/verify-email', { email, code })
+    .post<TokenResponse | PhoneVerificationRequired>('/auth/verify-email', { email, code, dati })
     .then(r => r.data)
 
 export const verifyPhone = (email: string, code: string) =>

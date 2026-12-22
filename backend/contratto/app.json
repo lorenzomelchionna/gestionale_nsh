@@ -1394,6 +1394,59 @@
     ],
     "type": "object"
    },
+   "DatiRegistrazione": {
+    "properties": {
+     "birth_date": {
+      "anyOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "first_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "last_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "password": {
+      "minLength": 10,
+      "type": "string"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "password"
+    ],
+    "type": "object"
+   },
    "DayAvailability": {
     "properties": {
      "date": {
@@ -1414,6 +1467,16 @@
     "properties": {
      "code": {
       "type": "string"
+     },
+     "dati": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DatiRegistrazione"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "email": {
       "format": "email",

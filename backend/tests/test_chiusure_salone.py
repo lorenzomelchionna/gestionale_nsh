@@ -66,6 +66,20 @@ class TestImpostazioni:
         letto = await client.get(SETTINGS, headers=auth(admin_tokens))
         assert letto.json()["closed_dates"] == salvate["closed_dates"]
 
+    async def test_un_messaggio_svuotato_torna_a_quello_predefinito(
+        self, client, admin_tokens, booking_config
+    ):
+        """Diceva «salvato» e il testo vecchio ricompariva."""
+        h = auth(admin_tokens)
+        await client.put(SETTINGS, headers=h, json={"whatsapp_booking_message": "Ciao {nome}"})
+        r = await client.put(SETTINGS, headers=h, json={
+            "whatsapp_booking_message": None, "min_advance_hours": None,
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["whatsapp_booking_message"] is None
+        # Gli altri campi non possono restare vuoti: un null non li tocca.
+        assert r.json()["min_advance_hours"] is not None
+
     async def test_di_default_non_ce_niente(self, client, admin_tokens, booking_config):
         letto = await client.get(SETTINGS, headers=auth(admin_tokens))
         assert letto.json()["closed_dates"] == []

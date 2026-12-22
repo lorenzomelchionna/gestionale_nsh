@@ -93,6 +93,11 @@ class GiftCard(Base):
     payment_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("payments.id", ondelete="SET NULL"), nullable=True
     )
+    # Quanto si è restituito annullandolo: un movimento negativo in cassa, il
+    # giorno dell'annullamento. Vuoto se non si è rimborsato niente.
+    refund_payment_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("payments.id", ondelete="SET NULL"), nullable=True
+    )
     created_by_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -120,6 +125,9 @@ class GiftCard(Base):
         order_by="GiftCardRedemption.created_at",
     )
     purchaser: Mapped[Optional["Client"]] = relationship("Client")
+    refund_payment: Mapped[Optional["Payment"]] = relationship(
+        "Payment", foreign_keys=[refund_payment_id]
+    )
 
     def compute_status(self, today: Optional[date] = None) -> GiftCardStatus:
         """Lo stato, nell'ordine in cui conta al banco.
@@ -151,7 +159,11 @@ class GiftCard(Base):
 
 
 class GiftCardRedemption(Base):
-    """Un prelievo dal credito. Righe che non si modificano e non si cancellano."""
+    """Un prelievo dal credito. Righe che non si modificano e non si cancellano.
+
+    Un prelievo sbagliato si corregge con una riga di importo negativo che
+    punta a quella: la somma delle righe resta sempre quanto è stato speso.
+    """
 
     __tablename__ = "gift_card_redemptions"
 
@@ -165,6 +177,9 @@ class GiftCardRedemption(Base):
         ForeignKey("appointments.id", ondelete="SET NULL"), nullable=True
     )
     notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    reverses_redemption_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("gift_card_redemptions.id", ondelete="CASCADE"), nullable=True, unique=True
+    )
     created_by_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -176,4 +191,6 @@ class GiftCardRedemption(Base):
     # Su quale visita è stato speso. Facoltativo: al banco capita di scalare
     # un buono senza che ci sia un appuntamento a cui agganciarlo (un
     # prodotto, o una cliente passata senza prenotare).
-    appointment: Mapped[Optional["Appointment"]] = relationship("Appointment")
+    appointment: Mapped[Optional["Appointment"]] = relationship(
+        "Appointment", back_populates="gift_card_redemptions"
+    )

@@ -368,6 +368,11 @@ export const createPayment = (data: {
 }) =>
   api.post<Payment>('/admin/payments', data).then(r => r.data)
 
+/** Una riga uguale e contraria: la visita si può incassare di nuovo e i
+ *  prodotti tornano a magazzino. */
+export const reversePayment = (id: number, reason: string) =>
+  api.post<Payment>(`/admin/payments/${id}/reverse`, { reason }).then(r => r.data)
+
 // ── Expenses ──────────────────────────────────────────────────────
 
 export const getExpenses = (params?: { date_from?: string; date_to?: string; category?: string }) =>
@@ -580,6 +585,10 @@ export const getGiftCards = (params?: {
   search?: string; status?: GiftCardStatus; page?: number; page_size?: number
 }) => api.get<PaginatedResponse<GiftCard>>('/admin/gift-cards', { params }).then(r => r.data)
 
+/** Tutti quelli spendibili, su ogni pagina: per il credito da onorare. */
+export const getGiftCardsAttive = () =>
+  tutteLePagine<GiftCard>('/admin/gift-cards', { status: 'attiva' }, 200)
+
 /** Cerca il buono come arriva al banco: un codice letto da un'email.
  *  Maiuscole, spazi e trattini non contano, ci pensa il server. */
 export const getGiftCardByCode = (code: string) =>
@@ -605,8 +614,14 @@ export const redeemGiftCard = (id: number, data: {
   amount: number; appointment_id?: number; notes?: string
 }) => api.post<GiftCard>(`/admin/gift-cards/${id}/redeem`, data).then(r => r.data)
 
-export const cancelGiftCard = (id: number, reason?: string) =>
-  api.post<GiftCard>(`/admin/gift-cards/${id}/cancel`, { reason }).then(r => r.data)
+export const cancelGiftCard = (id: number, data: {
+  reason?: string; refund_amount?: number; refund_method?: 'contanti' | 'carta'
+}) => api.post<GiftCard>(`/admin/gift-cards/${id}/cancel`, data).then(r => r.data)
+
+export const reverseRedemption = (id: number, redemptionId: number, reason?: string) =>
+  api.post<GiftCard>(
+    `/admin/gift-cards/${id}/redemptions/${redemptionId}/reverse`, { reason },
+  ).then(r => r.data)
 
 /** Rimanda l'email. Con un indirizzo, lo corregge prima di spedire — è il
  *  motivo per cui di solito si rimanda. */

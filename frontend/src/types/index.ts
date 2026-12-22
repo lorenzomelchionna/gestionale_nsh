@@ -147,6 +147,12 @@ export interface Appointment {
   /** Incassato per i servizi, e come ('contanti' | 'carta' | 'misto'); null se non ancora. */
   paid_amount?: number | null
   paid_method?: string | null
+  /** Scalato da buoni regalo per questa visita. */
+  gift_card_amount?: number
+  /** Quanto resta da incassare per i servizi, tolti i buoni; 0 se saldata. */
+  amount_due?: number
+  /** Incassata, o coperta per intero da un buono. */
+  settled?: boolean
   /** Incassato per i prodotti venduti a questa visita; null se nessuno. */
   products_paid_amount?: number | null
   /** Richiesta di modifica di un altro appuntamento: quale, e il suo «prima». */
@@ -210,6 +216,9 @@ export interface Payment {
   notes: string | null
   cash_amount: number | null
   card_amount: number | null
+  /** L'incasso che questa riga storna, se è uno storno. */
+  reverses_payment_id: number | null
+  reversed: boolean
 }
 
 // ── Expense ───────────────────────────────────────────────────────
@@ -309,6 +318,7 @@ export interface DashboardStats {
   card_revenue: number
   service_revenue: number
   product_revenue: number
+  gift_card_revenue: number
   total_expenses: number
   net_margin: number
   appointment_count: number
@@ -489,6 +499,9 @@ export interface GiftCardRedemption {
   appointment_label: string | null
   notes: string | null
   created_at: string
+  /** Lo storno di un prelievo ha importo negativo e punta a quello. */
+  reverses_redemption_id: number | null
+  reversed: boolean
 }
 
 export interface GiftCard {
@@ -508,6 +521,7 @@ export interface GiftCard {
   cancel_reason: string | null
   created_at: string
   status: GiftCardStatus
+  refund_amount: number | null
   redemptions: GiftCardRedemption[]
 }
 

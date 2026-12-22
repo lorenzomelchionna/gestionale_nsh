@@ -20,6 +20,7 @@ from app.schemas.common import PaginatedResponse
 from app.utils.tempo import oggi_salone
 from app.schemas.gift_card import (
     GiftCardCancel, GiftCardCreate, GiftCardOut, GiftCardRedeem, GiftCardResend,
+    RedemptionReverse,
 )
 
 router = APIRouter(prefix="/gift-cards", tags=["Gift cards"])
@@ -53,15 +54,18 @@ def _carica_riscatti():
     andrebbe a cercare da sola — cioè una query a riscatto sotto asyncio, che
     non è lenta: è un `MissingGreenlet`.
     """
-    return selectinload(GiftCard.redemptions).selectinload(
-        GiftCardRedemption.appointment
-    ).selectinload(Appointment.client)
+    return (
+        selectinload(GiftCard.redemptions).selectinload(
+            GiftCardRedemption.appointment
+        ).selectinload(Appointment.client),
+        selectinload(GiftCard.refund_payment),
+    )
 
 
 async def _load(db: AsyncSession, gift_card_id: int) -> GiftCard:
     result = await db.execute(
         select(GiftCard)
-        .options(_carica_riscatti())
+        .options(*_carica_riscatti())
         .where(GiftCard.id == gift_card_id)
     )
     card = result.scalar_one_or_none()
@@ -97,7 +101,7 @@ async def list_gift_cards(
     totale viene ricontato di conseguenza — con i numeri di un salone la
     differenza non si vede, e la coerenza vale più della query.
     """
-    q = select(GiftCard).options(_carica_riscatti())
+    q = select(GiftCard).options(*_carica_riscatti())
     if search:
         like = f"%{search.strip()}%"
         q = q.where(or_(
@@ -139,7 +143,7 @@ async def get_by_code(
 
     result = await db.execute(
         select(GiftCard)
-        .options(_carica_riscatti())
+        .options(*_carica_riscatti())
         .where(func.replace(func.upper(GiftCard.code), "-", "") == _pulisci(code))
     )
     card = result.scalar_one_or_none()
@@ -172,6 +176,7 @@ async def create_gift_card(
         method=payload.payment_method,
         type=PaymentType.gift_card,
         notes=f"Buono regalo per {payload.recipient_name}",
+        created_by_id=current_user.id,
     )
     db.add(pagamento)
     await db.flush()
@@ -270,6 +275,49 @@ async def redeem_gift_card(
     return GiftCardOut.from_card(await _load(db, gift_card_id))
 
 
+@router.post("/{gift_card_id}/redemptions/{redemption_id}/reverse", response_model=GiftCardOut)
+async def reverse_redemption(
+    gift_card_id: int,
+    redemption_id: int,
+    payload: RedemptionReverse,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_admin)],
+):
+    """Annulla un prelievo sbagliato: il credito torna sul buono.
+
+    Una riga uguale e contraria, non una cancellazione: la storia di un credito
+    altrui si deve poter ricostruire. La visita collegata torna da incassare.
+    """
+    card = (await db.execute(
+        select(GiftCard).where(GiftCard.id == gift_card_id).with_for_update()
+    )).scalar_one_or_none()
+    r = await db.get(GiftCardRedemption, redemption_id)
+    if card is None or r is None or r.gift_card_id != gift_card_id:
+        raise HTTPException(status_code=404, detail="Prelievo non trovato")
+    if card.cancelled_at is not None:
+        raise HTTPException(status_code=400, detail="Questo buono è stato annullato.")
+    if r.reverses_redemption_id is not None:
+        raise HTTPException(status_code=400, detail="Uno storno non si può stornare.")
+    if (await db.execute(
+        select(GiftCardRedemption.id).where(GiftCardRedemption.reverses_redemption_id == r.id)
+    )).scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="Questo prelievo è già stato stornato.")
+
+    card.balance = card.balance + r.amount
+    motivo = (payload.reason or "").strip()
+    db.add(GiftCardRedemption(
+        gift_card_id=card.id,
+        amount=-r.amount,
+        appointment_id=r.appointment_id,
+        notes=f"Storno: {motivo}" if motivo else "Storno",
+        reverses_redemption_id=r.id,
+        created_by_id=current_user.id,
+    ))
+    await db.flush()
+    db.expire(card)
+    return GiftCardOut.from_card(await _load(db, gift_card_id))
+
+
 @router.post("/{gift_card_id}/cancel", response_model=GiftCardOut)
 async def cancel_gift_card(
     gift_card_id: int,
@@ -283,10 +331,34 @@ async def cancel_gift_card(
     e la card annullata continua a raccontare quanto valeva e quanto ne era
     già stato usato. Serve a rispondere a «quanto gli dobbiamo?» quando il
     motivo dello storno è un rimborso.
+
+    Il rimborso è un movimento negativo di oggi, dello stesso tipo della
+    vendita. Al massimo il credito residuo: il resto è già stato speso.
     """
+    # Bloccato: un riscatto nello stesso istante cambierebbe il residuo.
+    await db.execute(select(GiftCard.id).where(GiftCard.id == gift_card_id).with_for_update())
     card = await _load(db, gift_card_id)
     if card.cancelled_at is not None:
         raise HTTPException(status_code=400, detail="Buono già annullato")
+
+    rimborso = Decimal(str(payload.refund_amount)).quantize(Decimal("0.01"))
+    if rimborso > card.balance:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Si possono rimborsare al massimo €{float(card.balance):.2f}, il credito rimasto.",
+        )
+    if rimborso > 0:
+        uscita = Payment(
+            client_id=card.purchaser_client_id,
+            amount=-rimborso,
+            method=PaymentMethod(payload.refund_method),
+            type=PaymentType.gift_card,
+            notes=f"Rimborso del buono regalo per {card.recipient_name}",
+            created_by_id=current_user.id,
+        )
+        db.add(uscita)
+        await db.flush()
+        card.refund_payment = uscita
 
     card.cancelled_at = datetime.now(timezone.utc)
     card.cancel_reason = payload.reason

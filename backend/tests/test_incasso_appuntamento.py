@@ -106,7 +106,6 @@ class TestIncassa:
     @pytest.mark.parametrize("corpo", [
         {"method": "misto", "amount": 30},
         {"method": "bitcoin", "amount": 30},
-        {"method": "carta", "amount": 0},
         {"method": "carta", "amount": -5},
         {"method": "carta"},
     ])

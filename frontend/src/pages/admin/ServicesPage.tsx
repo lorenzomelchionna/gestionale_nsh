@@ -4,7 +4,8 @@ import { Plus, Pencil, Scissors } from 'lucide-react'
 import { getServices, createService, updateService } from '@/services/api'
 import type { Service } from '@/types'
 import Sheet from '@/components/ui/Sheet'
-import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
+import { PageHeader, EmptyState, Errore, NonCaricato, SkeletonList } from '@/components/ui'
+import { testoErrore } from '@/utils/errori'
 import clsx from 'clsx'
 import { SERVICE_PALETTE } from '@/utils/serviceColor'
 
@@ -15,7 +16,8 @@ export default function ServicesPage() {
   const [showForm, setShowForm] = useState(false)
   const [selected, setSelected] = useState<Service | null>(null)
 
-  const { data, isLoading } = useQuery({ queryKey: ['services'], queryFn: () => getServices() })
+  const elenco = useQuery({ queryKey: ['services'], queryFn: () => getServices() })
+  const { data, isLoading } = elenco
   const inv = () => qc.invalidateQueries({ queryKey: ['services'] })
 
   const createMut = useMutation({
@@ -26,6 +28,8 @@ export default function ServicesPage() {
     mutationFn: ({ id, data }: { id: number; data: Partial<Service> }) => updateService(id, data),
     onSuccess: () => { inv(); setShowForm(false) },
   })
+
+  const erroreForm = selected ? updateMut.error : createMut.error
 
   const services = data?.items ?? []
   // Keep the configured category order, then append anything with an
@@ -56,6 +60,8 @@ export default function ServicesPage() {
 
       {isLoading ? (
         <SkeletonList rows={4} />
+      ) : !data ? (
+        <NonCaricato query={elenco} />
       ) : services.length === 0 ? (
         <div className="panel">
           <EmptyState
@@ -155,27 +161,31 @@ export default function ServicesPage() {
       {showForm && (
         <ServiceFormModal
           service={selected ?? undefined}
-          onClose={() => setShowForm(false)}
+          onClose={() => { setShowForm(false); createMut.reset(); updateMut.reset() }}
           onSave={(payload) =>
             selected ? updateMut.mutate({ id: selected.id, data: payload }) : createMut.mutate(payload)
           }
           loading={createMut.isPending || updateMut.isPending}
+          errore={erroreForm ? testoErrore(erroreForm, 'Servizio non salvato. Riprova.') : null}
         />
       )}
     </div>
   )
 }
 
-function ServiceFormModal({ service, onClose, onSave, loading }: {
+function ServiceFormModal({ service, onClose, onSave, loading, errore }: {
   service?: Service
   onClose: () => void
   onSave: (d: Partial<Service>) => void
   loading: boolean
+  errore: string | null
 }) {
+  // Il testo com'è scritto: come numero, un campo svuotato diventava 0 e il
+  // servizio finiva a listino gratis.
+  const [prezzo, setPrezzo] = useState(service ? String(service.price) : '')
   const [form, setForm] = useState({
     name: service?.name ?? '',
     description: service?.description ?? '',
-    price: service?.price ?? 0,
     duration_slots: service?.duration_slots ?? 1,
     processing_slots: service?.processing_slots ?? 0,
     slots_before_processing: service?.slots_before_processing ?? 0,
@@ -212,7 +222,7 @@ function ServiceFormModal({ service, onClose, onSave, loading }: {
     >
       <form
         id="service-form"
-        onSubmit={(e) => { e.preventDefault(); onSave(form) }}
+        onSubmit={(e) => { e.preventDefault(); onSave({ ...form, price: Number(prezzo) }) }}
         className="space-y-4"
       >
         <div>
@@ -242,8 +252,8 @@ function ServiceFormModal({ service, onClose, onSave, loading }: {
               step="0.01"
               min="0"
               required
-              value={form.price}
-              onChange={e => setForm({ ...form, price: Number(e.target.value) })}
+              value={prezzo}
+              onChange={e => setPrezzo(e.target.value)}
             />
           </div>
           <div>
@@ -372,6 +382,7 @@ function ServiceFormModal({ service, onClose, onSave, loading }: {
             onChange={v => setForm({ ...form, is_active: v })}
           />
         </div>
+        {errore && <Errore>{errore}</Errore>}
       </form>
     </Sheet>
   )

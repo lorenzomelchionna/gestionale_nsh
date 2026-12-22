@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Plus, Check, Edit, Trash2, ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   getCollaborators, createCollaborator, updateCollaborator, reorderCollaborators,
@@ -7,11 +7,11 @@ import {
   getAbsences, createAbsence, deleteAbsence,
   getExtraWorkDays, createExtraWorkDay, deleteExtraWorkDay,
 } from '@/services/api'
-import type { Collaborator, CollaboratorSchedule, Absence, AbsenceType, ExtraWorkDay } from '@/types'
+import type { Collaborator, CollaboratorSchedule, Absence, AbsenceType, ExtraWorkDay, PaginatedResponse, Service } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import Conferma from '@/components/admin/Conferma'
 import { motivoErrore, testoErrore } from '@/utils/errori'
-import { PageHeader } from '@/components/ui'
+import { Errore, NonCaricato, PageHeader, SkeletonList } from '@/components/ui'
 import { Toggle } from './ServicesPage'
 import clsx from 'clsx'
 
@@ -59,17 +59,22 @@ export default function CollaboratorsPage() {
   const [selected, setSelected] = useState<Collaborator | null>(null)
   const [showForm, setShowForm] = useState(false)
 
-  const { data } = useQuery({
+  const elenco = useQuery({
     queryKey: ['collaborators'],
     queryFn: () => getCollaborators(),
   })
+  const { data, isLoading } = elenco
 
-  const { data: servicesData } = useQuery({
+  const serviziQ = useQuery({
     queryKey: ['services'],
     queryFn: () => getServices({ active_only: true }),
   })
 
-  const inv = () => qc.invalidateQueries({ queryKey: ['collaborators'] })
+  const inv = () => {
+    qc.invalidateQueries({ queryKey: ['collaborators'] })
+    // Il calendario legge colonne e orari sotto una chiave sua.
+    qc.invalidateQueries({ queryKey: ['collaborators-active'] })
+  }
 
   const createMut = useMutation({ mutationFn: createCollaborator, onSuccess: () => { inv(); setShowForm(false) } })
   const updateMut = useMutation({
@@ -77,23 +82,16 @@ export default function CollaboratorsPage() {
       updateCollaborator(id, data, comunque),
     onSuccess: () => {
       inv()
-      qc.invalidateQueries({ queryKey: ['collaborators-active'] })
       setShowForm(false)
     },
   })
   const erroreForm = selected ? updateMut.error : createMut.error
   const restano = updateMut.isError && motivoErrore(updateMut.error) === 'appuntamenti_futuri'
-  const schedMut = useMutation({ mutationFn: ({ id, s }: any) => updateCollaboratorSchedule(id, s), onSuccess: inv })
-  const svcsMut = useMutation({ mutationFn: ({ id, ids }: any) => updateCollaboratorServices(id, ids), onSuccess: inv })
   const orderMut = useMutation({
     mutationFn: reorderCollaborators,
     // On failure too: a refusal means this page's list is out of date, and
     // refreshing it is what makes the next click work.
-    onSettled: () => {
-      inv()
-      // The calendar reads its columns under its own key.
-      qc.invalidateQueries({ queryKey: ['collaborators-active'] })
-    },
+    onSettled: inv,
   })
 
   const collaborators = data?.items ?? []
@@ -107,7 +105,6 @@ export default function CollaboratorsPage() {
     ;[ids[index], ids[target]] = [ids[target], ids[index]]
     orderMut.mutate([...ids, ...collaborators.filter(c => !c.is_active).map(c => c.id)])
   }
-  const services = servicesData?.items ?? []
 
   return (
     <div className="space-y-5">
@@ -154,20 +151,20 @@ export default function CollaboratorsPage() {
       )}
 
       {orderMut.isError && (
-        <p className="text-sm text-danger">
-          {(orderMut.error as any)?.response?.data?.detail ?? "Non è stato possibile cambiare l'ordine."}
-        </p>
+        <Errore>{testoErrore(orderMut.error, "Non è stato possibile cambiare l'ordine.")}</Errore>
       )}
+
+      {isLoading && <SkeletonList rows={3} />}
+      {!data && !isLoading && <NonCaricato query={elenco} />}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {collaborators.map(c => (
           <CollaboratorCard
             key={c.id}
             collaborator={c}
-            services={services}
+            serviziQ={serviziQ}
             onEdit={() => { setSelected(c); setShowForm(true) }}
-            onUpdateSchedule={(s) => schedMut.mutate({ id: c.id, s })}
-            onUpdateServices={(ids) => svcsMut.mutate({ id: c.id, ids })}
+            onSaved={inv}
           />
         ))}
       </div>
@@ -238,26 +235,52 @@ const senzaPausa = (fasce: Fascia[]): Fascia[] => {
 const fasceValide = (fasce: Fascia[]) =>
   fasce.every((f, i) => f.start < f.end && (i === 0 || fasce[i - 1].end <= f.start))
 
-function CollaboratorCard({ collaborator: c, services, onEdit, onUpdateSchedule, onUpdateServices }: {
+/** «Salvato» o perché no, sotto il pulsante della scheda. */
+function Esito({ mut, predefinito }: {
+  mut: { isSuccess: boolean; error: unknown }
+  predefinito: string
+}) {
+  if (mut.error) return <div className="mt-2"><Errore>{testoErrore(mut.error, predefinito)}</Errore></div>
+  if (!mut.isSuccess) return null
+  return (
+    <p role="status" className="flex items-center justify-center gap-1.5 text-[13px] text-primary-dark mt-2">
+      <Check className="w-4 h-4" /> Salvato
+    </p>
+  )
+}
+
+function CollaboratorCard({ collaborator: c, serviziQ, onEdit, onSaved }: {
   collaborator: Collaborator
-  services: any[]
+  serviziQ: UseQueryResult<PaginatedResponse<Service>>
   onEdit: () => void
-  onUpdateSchedule: (s: Partial<CollaboratorSchedule>[]) => void
-  onUpdateServices: (ids: number[]) => void
+  onSaved: () => void
 }) {
   const [tab, setTab] = useState<'info' | 'schedule' | 'services' | 'vacations' | 'extra'>('info')
   const [turni, setTurni] = useState(() => turniDi(c.schedules))
   const [selectedServices, setSelectedServices] = useState<number[]>(c.service_ids)
+  const services = serviziQ.data?.items ?? []
 
+  const orariMut = useMutation({
+    mutationFn: (s: Partial<CollaboratorSchedule>[]) => updateCollaboratorSchedule(c.id, s),
+    onSuccess: onSaved,
+  })
+  const serviziMut = useMutation({
+    mutationFn: (ids: number[]) => updateCollaboratorServices(c.id, ids),
+    onSuccess: onSaved,
+  })
+
+  // Toccando di nuovo gli orari l'esito di prima non vale più: «Salvato»
+  // accanto a un orario non salvato direbbe il falso.
+  const cambiaTurni = (f: (t: Fascia[][]) => Fascia[][]) => { orariMut.reset(); setTurni(f) }
   const cambiaFascia = (giorno: number, n: number, pezzo: Partial<Fascia>) =>
-    setTurni(t => t.map((fasce, g) => g === giorno
+    cambiaTurni(t => t.map((fasce, g) => g === giorno
       ? fasce.map((f, i) => (i === n ? { ...f, ...pezzo } : f)) : fasce))
   const setFasce = (giorno: number, fasce: Fascia[]) =>
-    setTurni(t => t.map((prima, g) => (g === giorno ? fasce : prima)))
+    cambiaTurni(t => t.map((prima, g) => (g === giorno ? fasce : prima)))
   const giornoSbagliato = turni.findIndex(f => !fasceValide(f))
 
   const saveSchedules = () => {
-    onUpdateSchedule(turni.flatMap((fasce, giorno): Partial<CollaboratorSchedule>[] =>
+    orariMut.mutate(turni.flatMap((fasce, giorno): Partial<CollaboratorSchedule>[] =>
       fasce.length === 0
         ? [{ day_of_week: giorno, is_working: false }]
         : fasce.map(f => ({
@@ -404,33 +427,42 @@ function CollaboratorCard({ collaborator: c, services, onEdit, onUpdateSchedule,
                 {DAYS[giornoSbagliato]}: ogni fascia deve finire dopo l'inizio e cominciare dopo la precedente.
               </p>
             )}
-            <button onClick={saveSchedules} disabled={giornoSbagliato >= 0} className="disabled:opacity-50 btn-primary btn-sm w-full mt-3">
-              Salva orari
+            <button onClick={saveSchedules} disabled={giornoSbagliato >= 0 || orariMut.isPending} className="disabled:opacity-50 btn-primary btn-sm w-full mt-3">
+              {orariMut.isPending ? 'Salvataggio…' : 'Salva orari'}
             </button>
+            <Esito mut={orariMut} predefinito="Orari non salvati. Riprova." />
           </div>
         )}
 
-        {tab === 'services' && (
+        {tab === 'services' && !serviziQ.data && (serviziQ.isLoading
+          ? <p className="text-xs text-muted-foreground">Caricamento…</p>
+          : <NonCaricato compatto query={serviziQ} />)}
+        {tab === 'services' && serviziQ.data && (
           <div>
             <div className="divide-y divide-rule-soft border-y border-rule-soft">
               {services.map(s => (
                 <label key={s.id} className="flex items-center gap-2.5 py-2 cursor-pointer">
                   <SquareCheck
                     checked={selectedServices.includes(s.id)}
-                    onChange={e => setSelectedServices(prev =>
-                      e.target.checked ? [...prev, s.id] : prev.filter(id => id !== s.id)
-                    )}
+                    onChange={e => {
+                      const aggiungi = e.target.checked
+                      serviziMut.reset()
+                      setSelectedServices(prev =>
+                        aggiungi ? [...prev, s.id] : prev.filter(id => id !== s.id))
+                    }}
                   />
                   <span className="text-[13px] text-ink-2">{s.name}</span>
                 </label>
               ))}
             </div>
             <button
-              onClick={() => onUpdateServices(selectedServices)}
-              className="btn-primary btn-sm w-full mt-3"
+              onClick={() => serviziMut.mutate(selectedServices)}
+              disabled={serviziMut.isPending}
+              className="btn-primary btn-sm w-full mt-3 disabled:opacity-50"
             >
-              Salva servizi
+              {serviziMut.isPending ? 'Salvataggio…' : 'Salva servizi'}
             </button>
+            <Esito mut={serviziMut} predefinito="Servizi non salvati. Riprova." />
           </div>
         )}
 
@@ -459,10 +491,11 @@ function VacationsTab({ collaboratorId }: { collaboratorId: number }) {
   const [type, setType] = useState<AbsenceType>('ferie')
   const [notes, setNotes] = useState('')
 
-  const { data: absences = [], isLoading } = useQuery({
+  const assenzeQ = useQuery({
     queryKey: ['absences', collaboratorId],
     queryFn: () => getAbsences(collaboratorId),
   })
+  const { data: absences = [], isLoading } = assenzeQ
 
   // Anche il calendario, che disegna assenze e permessi di tutti.
   const inv = () => {
@@ -499,6 +532,11 @@ function VacationsTab({ collaboratorId }: { collaboratorId: number }) {
   })
   const [daEliminare, setDaEliminare] = useState<Absence | null>(null)
 
+  const rovesciata = startDate && endDate && endDate < startDate
+    ? 'La fine viene prima dell\'inizio: controlla le date.'
+    : aOre && startTime && endTime && endTime <= startTime
+      ? 'L\'ora di fine deve venire dopo quella di inizio.' : ''
+
   const formatDate = (d: string) => {
     const [y, m, day] = d.split('-')
     return `${day}/${m}/${y}`
@@ -509,7 +547,8 @@ function VacationsTab({ collaboratorId }: { collaboratorId: number }) {
       {isLoading && <p className="text-xs text-muted-foreground">Caricamento…</p>}
 
       {/* Lista assenze */}
-      {absences.length === 0 && !isLoading && (
+      {!assenzeQ.data && !isLoading && <NonCaricato compatto query={assenzeQ} />}
+      {assenzeQ.data?.length === 0 && (
         <p className="text-xs text-muted-foreground italic">Nessuna assenza registrata.</p>
       )}
       <div className="space-y-1.5">
@@ -634,17 +673,19 @@ function VacationsTab({ collaboratorId }: { collaboratorId: number }) {
               placeholder="es. ferie estive"
             />
           </div>
+          {rovesciata && <Errore>{rovesciata}</Errore>}
+          {createMut.isError && <Errore>{testoErrore(createMut.error, 'Assenza non salvata. Riprova.')}</Errore>}
           <div className="flex gap-1.5">
             <button
               className="btn-primary text-xs py-1 flex-1"
-              disabled={!startDate || !endDate || createMut.isPending}
+              disabled={!startDate || !endDate || !!rovesciata || createMut.isPending}
               onClick={() => createMut.mutate()}
             >
               {createMut.isPending ? '…' : 'Salva'}
             </button>
             <button
               className="btn-secondary text-xs py-1"
-              onClick={() => setShowForm(false)}
+              onClick={() => { setShowForm(false); createMut.reset() }}
             >
               Annulla
             </button>
@@ -670,10 +711,11 @@ function ExtraDaysTab({ collaboratorId }: { collaboratorId: number }) {
   const [endTime, setEndTime] = useState('18:00')
   const [notes, setNotes] = useState('')
 
-  const { data: extraDays = [], isLoading } = useQuery({
+  const extraQ = useQuery({
     queryKey: ['extra-days', collaboratorId],
     queryFn: () => getExtraWorkDays(collaboratorId),
   })
+  const { data: extraDays = [], isLoading } = extraQ
 
   // Anche il calendario: è da lì che un giorno straordinario si vede, e
   // senza questo lo mostrerebbe solo dopo aver ricaricato la pagina.
@@ -706,6 +748,9 @@ function ExtraDaysTab({ collaboratorId }: { collaboratorId: number }) {
   })
   const [daEliminare, setDaEliminare] = useState<ExtraWorkDay | null>(null)
 
+  const rovesciata = startTime && endTime && endTime <= startTime
+    ? 'L\'ora di fine deve venire dopo quella di inizio.' : ''
+
   const formatDate = (d: string) => {
     const [y, m, day] = d.split('-')
     return `${day}/${m}/${y}`
@@ -715,7 +760,8 @@ function ExtraDaysTab({ collaboratorId }: { collaboratorId: number }) {
     <div className="space-y-2">
       {isLoading && <p className="text-xs text-muted-foreground">Caricamento…</p>}
 
-      {extraDays.length === 0 && !isLoading && (
+      {!extraQ.data && !isLoading && <NonCaricato compatto query={extraQ} />}
+      {extraQ.data?.length === 0 && (
         <p className="text-xs text-muted-foreground italic">Nessun giorno straordinario registrato.</p>
       )}
 
@@ -794,17 +840,19 @@ function ExtraDaysTab({ collaboratorId }: { collaboratorId: number }) {
               placeholder="es. apertura straordinaria"
             />
           </div>
+          {rovesciata && <Errore>{rovesciata}</Errore>}
+          {createMut.isError && <Errore>{testoErrore(createMut.error, 'Giorno non salvato. Riprova.')}</Errore>}
           <div className="flex gap-1.5">
             <button
               className="btn-primary text-xs py-1 flex-1"
-              disabled={!date || !startTime || !endTime || createMut.isPending}
+              disabled={!date || !startTime || !endTime || !!rovesciata || createMut.isPending}
               onClick={() => createMut.mutate()}
             >
               {createMut.isPending ? '…' : 'Salva'}
             </button>
             <button
               className="btn-secondary text-xs py-1"
-              onClick={() => setShowForm(false)}
+              onClick={() => { setShowForm(false); createMut.reset() }}
             >
               Annulla
             </button>

@@ -8,6 +8,17 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.18.0] — 2026-12-22
+
+### Novità
+
+- schede eliminate da ripristinare, e «Cambia password» per collaboratori e clienti
+
+### Correzioni
+
+- accesso e registrazione dicono cosa è andato storto, senza perdere i dati scritti
+- cambiare la password chiude anche le sessioni del sito, e le email valgono con qualsiasi maiuscola
+
 ## [1.17.2] — 2026-12-22
 
 ### Correzioni

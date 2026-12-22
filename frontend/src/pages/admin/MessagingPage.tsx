@@ -1,9 +1,12 @@
 import { useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { format, parseISO } from 'date-fns'
+import { it } from 'date-fns/locale'
 import { Send, Eye, Mail, MessageCircle } from 'lucide-react'
-import { getProducts, previewMessage, sendMessage } from '@/services/api'
-import type { MessageFilter, FilterType } from '@/types'
+import { getInvii, getProducts, previewMessage, sendMessage } from '@/services/api'
+import type { InvioMassa, MessageFilter, FilterType, PreviewResponse } from '@/types'
 import { PageHeader } from '@/components/ui'
+import Sheet from '@/components/ui/Sheet'
 import clsx from 'clsx'
 
 type Channel = 'email' | 'whatsapp' | 'both'
@@ -19,6 +22,20 @@ const MONTHS = [
   'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
   'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre',
 ]
+
+type Rifiuto = { response?: { status?: number; data?: { detail?: unknown } } }
+
+/** Cosa dire quando il server rifiuta o non risponde. */
+function inParole(errore: unknown, altrimenti: string): string {
+  const detail = (errore as Rifiuto)?.response?.data?.detail
+  return typeof detail === 'string' ? detail : altrimenti
+}
+
+const clienti = (n: number) => (n === 1 ? '1 cliente' : `${n} clienti`)
+
+function Errore({ children }: { children: React.ReactNode }) {
+  return <p role="alert" className="text-[13px] text-danger bg-danger/10 px-3 py-2.5">{children}</p>
+}
 
 /** A titled sheet: the section named on its band, the controls underneath. */
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -59,8 +76,11 @@ export default function MessagingPage() {
   const [body, setBody] = useState('')
   const [filter, setFilter] = useState<MessageFilter>({ type: 'all' })
   const [channel, setChannel] = useState<Channel>('both')
-  const [previewResult, setPreviewResult] = useState<{ count: number; recipients: { id: number; first_name: string; last_name: string; email: string | null; phone: string | null }[] } | null>(null)
-  const [sendResult, setSendResult] = useState<{ sent: number; skipped: number; errors: number; sent_email?: number; sent_whatsapp?: number } | null>(null)
+  const [previewResult, setPreviewResult] = useState<PreviewResponse | null>(null)
+  // Quante clienti riceveranno il messaggio: finché c'è, si sta chiedendo conferma.
+  const [daConfermare, setDaConfermare] = useState<PreviewResponse | null>(null)
+  const [partito, setPartito] = useState(false)
+  const qc = useQueryClient()
 
   const { data: productsData } = useQuery({
     queryKey: ['products'],
@@ -68,14 +88,46 @@ export default function MessagingPage() {
   })
   const products = productsData?.items ?? []
 
+  const richiesta = { subject, body, filter, channel }
+
+  // L'anteprima vale per quello che c'era scritto quando la si è chiesta.
+  const cambia = <T,>(imposta: (v: T) => void) => (v: T) => {
+    imposta(v)
+    setPreviewResult(null)
+    setPartito(false)
+  }
+
   const previewMut = useMutation({
-    mutationFn: () => previewMessage({ subject, body, filter }),
-    onSuccess: (data) => { setPreviewResult(data); setSendResult(null) },
+    mutationFn: () => previewMessage(richiesta),
+    onSuccess: setPreviewResult,
+  })
+
+  // «Invia» conta prima le destinatarie, adesso, e chiede conferma.
+  const contaMut = useMutation({
+    mutationFn: () => previewMessage(richiesta),
+    onSuccess: (data) => { sendMut.reset(); setDaConfermare(data) },
   })
 
   const sendMut = useMutation({
-    mutationFn: () => sendMessage({ subject, body, filter, channel }),
-    onSuccess: (data) => { setSendResult(data); setPreviewResult(null) },
+    mutationFn: (ripeti: boolean) => sendMessage({ ...richiesta, ripeti }),
+    onSuccess: () => {
+      setDaConfermare(null)
+      setPreviewResult(null)
+      setPartito(true)
+      // Vuoti: con il testo ancora lì, un altro clic lo rimandava a tutte.
+      setSubject('')
+      setBody('')
+    },
+    // Anche se la risposta si è persa per strada: se è partito, l'elenco lo dice.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['invii-massa'] }),
+  })
+  const giaPartito = (sendMut.error as Rifiuto | null)?.response?.status === 409
+
+  const { data: invii } = useQuery({
+    queryKey: ['invii-massa'],
+    queryFn: getInvii,
+    // Finché ce n'è uno in corso si guarda avanzare.
+    refetchInterval: q => (q.state.data?.some(i => i.in_corso) ? 3000 : false),
   })
 
   // WA mode: no subject required
@@ -91,7 +143,7 @@ export default function MessagingPage() {
             <Option
               key={opt.value}
               on={filter.type === opt.value}
-              onClick={() => setFilter({ type: opt.value })}
+              onClick={() => cambia(setFilter)({ type: opt.value })}
             >
               {opt.label}
             </Option>
@@ -104,7 +156,7 @@ export default function MessagingPage() {
             <select
               className="input"
               value={filter.product_id ?? ''}
-              onChange={e => setFilter({ ...filter, product_id: e.target.value ? Number(e.target.value) : undefined })}
+              onChange={e => cambia(setFilter)({ ...filter, product_id: e.target.value ? Number(e.target.value) : undefined })}
             >
               <option value="">Seleziona prodotto…</option>
               {products.map(p => (
@@ -120,7 +172,7 @@ export default function MessagingPage() {
             <input
               type="number" min={1} className="input w-32 tabular-nums"
               value={filter.inactive_days ?? 90}
-              onChange={e => setFilter({ ...filter, inactive_days: Number(e.target.value) })}
+              onChange={e => cambia(setFilter)({ ...filter, inactive_days: Number(e.target.value) })}
             />
           </div>
         )}
@@ -131,7 +183,7 @@ export default function MessagingPage() {
             <select
               className="input"
               value={filter.birthday_month ?? ''}
-              onChange={e => setFilter({ ...filter, birthday_month: e.target.value ? Number(e.target.value) : undefined })}
+              onChange={e => cambia(setFilter)({ ...filter, birthday_month: e.target.value ? Number(e.target.value) : undefined })}
             >
               <option value="">Seleziona mese…</option>
               {MONTHS.map((m, i) => (
@@ -154,7 +206,7 @@ export default function MessagingPage() {
               <Option
                 key={opt.value}
                 on={channel === opt.value}
-                onClick={() => setChannel(opt.value)}
+                onClick={() => cambia(setChannel)(opt.value)}
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 {opt.label}
@@ -179,7 +231,7 @@ export default function MessagingPage() {
               className="input"
               placeholder="Es. Offerta speciale per te!"
               value={subject}
-              onChange={e => setSubject(e.target.value)}
+              onChange={e => cambia(setSubject)(e.target.value)}
             />
           </div>
         )}
@@ -194,7 +246,7 @@ export default function MessagingPage() {
                 : "Scrivi qui il messaggio… Usa {nome} per personalizzare."
             }
             value={body}
-            onChange={e => setBody(e.target.value)}
+            onChange={e => cambia(setBody)(e.target.value)}
           />
           {channel === 'whatsapp' && (
             <p className="text-xs text-ink-3 mt-1.5">
@@ -215,13 +267,26 @@ export default function MessagingPage() {
         </button>
         <button
           className="btn-primary"
-          disabled={!canSend || sendMut.isPending}
-          onClick={() => sendMut.mutate()}
+          disabled={!canSend || contaMut.isPending || sendMut.isPending}
+          onClick={() => contaMut.mutate()}
         >
           <Send className="w-4 h-4" />
-          {sendMut.isPending ? 'Invio in corso…' : 'Invia messaggio'}
+          {contaMut.isPending ? 'Conto le clienti…' : 'Invia messaggio'}
         </button>
       </div>
+
+      {previewMut.isError && (
+        <Errore>{inParole(previewMut.error, 'Non sono riuscito a caricare i destinatari. Riprova.')}</Errore>
+      )}
+      {contaMut.isError && (
+        <Errore>{inParole(contaMut.error, 'Non sono riuscito a contare i destinatari. Il messaggio non è partito: riprova.')}</Errore>
+      )}
+      {partito && (
+        <p role="status" className="text-[13px] bg-primary/10 text-primary-dark dark:text-primary px-3 py-2.5">
+          Messaggio preso in carico: parte un po’ alla volta, anche se chiudi questa pagina.
+          Qui sotto vedi a che punto è.
+        </p>
+      )}
 
       {/* Who would receive it — the list is capped at ten, and says so, rather
           than quietly showing a slice as if it were the whole. */}
@@ -233,6 +298,7 @@ export default function MessagingPage() {
               {previewResult.count}
             </span>
           </div>
+          <p className="note px-5 py-2.5 border-b border-rule-soft">{raggiunte(previewResult, channel)}</p>
           {previewResult.count > 0 && (
             <>
               {previewResult.recipients.slice(0, 10).map(r => (
@@ -256,50 +322,114 @@ export default function MessagingPage() {
         </div>
       )}
 
-      {sendResult && (
-        <div className="panel">
-          <div className="band px-5 py-3">
-            <span className="kicker">Esito dell'invio</span>
+      {!!invii?.length && (
+        <Section title="Ultimi invii">
+          {invii.map(i => <Invio key={i.id} invio={i} />)}
+        </Section>
+      )}
+
+      {daConfermare && (
+        <Sheet
+          onClose={() => { if (!sendMut.isPending) setDaConfermare(null) }}
+          title={daConfermare.raggiungibili ? `Mandare a ${clienti(daConfermare.raggiungibili)}?` : 'Nessuno da raggiungere'}
+          size="sm"
+          footer={
+            <>
+              <button
+                type="button" className="btn-secondary btn-sm"
+                disabled={sendMut.isPending} onClick={() => setDaConfermare(null)}
+              >
+                Annulla
+              </button>
+              {daConfermare.raggiungibili > 0 && (
+                <button
+                  type="button" className="btn-primary btn-sm"
+                  disabled={sendMut.isPending} onClick={() => sendMut.mutate(giaPartito)}
+                >
+                  {sendMut.isPending ? 'Invio…' : giaPartito ? 'Manda di nuovo' : 'Invia adesso'}
+                </button>
+              )}
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-foreground">
+              {raggiunte(daConfermare, channel)}
+              {daConfermare.raggiungibili > 0 && ' Una volta partito non si può fermare.'}
+            </p>
+            {channel !== 'email' && daConfermare.via_whatsapp > 0 && (
+              <p className="note">
+                Su WhatsApp arriva solo a chi ha scritto al salone nelle ultime 24 ore: è una regola di WhatsApp.
+              </p>
+            )}
+            <div className="border border-border px-3 py-2.5 max-h-40 overflow-y-auto">
+              {channel !== 'whatsapp' && <p className="text-sm font-medium text-foreground">{subject}</p>}
+              <p className="text-[13px] text-muted-foreground whitespace-pre-wrap">{body}</p>
+            </div>
+            {sendMut.isError && (
+              <Errore>
+                {giaPartito
+                  ? `${inParole(sendMut.error, 'Questo messaggio è già partito.')} Se lo mandi di nuovo, lo ricevono due volte.`
+                  : inParole(sendMut.error, 'Non so se è partito: la risposta non è arrivata. Chiudi e guarda in «Ultimi invii» prima di riprovare.')}
+              </Errore>
+            )}
           </div>
-          <div className="divide-y divide-rule-soft">
-            <ResultRow label="Clienti raggiunti" value={sendResult.sent} strong />
-            {sendResult.sent_email !== undefined && (
-              <>
-                <ResultRow label="Via email" value={sendResult.sent_email} />
-                <ResultRow label="Via WhatsApp" value={sendResult.sent_whatsapp ?? 0} />
-              </>
-            )}
-            {sendResult.skipped > 0 && (
-              <ResultRow label="Saltati (senza contatti validi)" value={sendResult.skipped} />
-            )}
-            {sendResult.errors > 0 && (
-              <ResultRow label="Errori" value={sendResult.errors} danger />
-            )}
-          </div>
-        </div>
+        </Sheet>
       )}
     </div>
   )
 }
 
-function ResultRow({ label, value, strong = false, danger = false }: {
-  label: string
-  value: number
-  strong?: boolean
-  danger?: boolean
-}) {
+/** Chi riceve il messaggio, sul canale scelto. */
+function raggiunte(p: PreviewResponse, channel: Channel): string {
+  if (!p.count) return 'Nessuna cliente corrisponde a questa scelta.'
+  if (!p.raggiungibili) {
+    return channel === 'whatsapp'
+      ? 'Nessuna si può raggiungere: o manca il numero, o WhatsApp è spento nelle Impostazioni.'
+      : 'Nessuna di queste clienti ha un recapito per questo canale.'
+  }
+  const chi = p.raggiungibili === 1 ? 'Lo riceve 1 cliente' : `Lo ricevono ${p.raggiungibili} clienti`
+  const come = channel === 'email' ? ' per email'
+    : channel === 'whatsapp' ? ' su WhatsApp'
+    : `: ${p.via_email} per email, ${p.via_whatsapp} su WhatsApp`
+  const senza = p.count - p.raggiungibili
+  return `${chi}${come}.` +
+    (senza ? ` ${senza === 1 ? 'Un’altra non ha' : `Altre ${senza} non hanno`} un recapito per questo canale.` : '')
+}
+
+/** Un invio fatto, o in corso: quante l'hanno ricevuto e quante no. */
+function Invio({ invio: i }: { invio: InvioMassa }) {
+  const fatti = i.totale - i.da_inviare
+  const esiti = [
+    `${i.inviati} su ${i.totale} ${i.in_corso ? 'inviati finora' : 'inviati'}`,
+    i.email > 0 && `${i.email} per email`,
+    i.whatsapp > 0 && `${i.whatsapp} su WhatsApp`,
+    i.saltati > 0 && `${i.saltati} senza recapito`,
+  ].filter(Boolean).join(' · ')
   return (
-    <div className="flex items-baseline justify-between gap-3 px-5 py-3">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <span
-        className={clsx(
-          'tabular-nums font-heading',
-          strong ? 'text-[19px]' : 'text-[15px]',
-          danger ? 'text-danger' : strong ? 'text-primary-dark' : 'text-foreground'
-        )}
-      >
-        {value}
-      </span>
+    <div className="flex flex-col gap-1.5 border-b border-rule-soft last:border-0 pb-3 last:pb-0">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-sm text-foreground truncate">{i.canale === 'whatsapp' ? i.testo : i.oggetto}</span>
+        <span className="text-[13px] text-ink-3 tabular-nums whitespace-nowrap">
+          {format(parseISO(i.creato_il), 'd MMM, HH:mm', { locale: it })}
+        </span>
+      </div>
+      {i.in_corso && (
+        <div
+          role="progressbar" aria-label="Avanzamento dell’invio"
+          aria-valuemin={0} aria-valuemax={i.totale} aria-valuenow={fatti}
+          className="h-1 bg-border"
+        >
+          <div className="h-full bg-primary transition-[width]" style={{ width: `${(fatti / Math.max(i.totale, 1)) * 100}%` }} />
+        </div>
+      )}
+      <p className="text-[13px] text-muted-foreground tabular-nums">{esiti}</p>
+      {i.errori > 0 && (
+        <p className="text-[13px] text-danger">{clienti(i.errori)}: invio non riuscito. Il motivo è nel Registro messaggi.</p>
+      )}
+      {i.incerti > 0 && (
+        <p className="text-[13px] text-danger">{clienti(i.incerti)}: l’invio si è interrotto, non si sa se è arrivato.</p>
+      )}
     </div>
   )
 }

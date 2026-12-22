@@ -186,6 +186,7 @@ def no_celery(monkeypatch):
     """
     import app.api.admin.appointments as appointments_api
     import app.api.admin.gift_cards as gift_cards_api
+    import app.api.admin.messaging as messaging_api
     import app.api.public.booking as booking_api
     import app.api.public.whatsapp as whatsapp_api
 
@@ -206,6 +207,7 @@ def no_celery(monkeypatch):
     monkeypatch.setattr(
         booking_api, "_trigger_cancellation_alert", lambda appointment_id, tipo: None
     )
+    monkeypatch.setattr(messaging_api, "_trigger_invio", lambda invio_id: None)
     monkeypatch.setattr(whatsapp_api, "_trigger_message_push", lambda conversation_id: None)
 
 

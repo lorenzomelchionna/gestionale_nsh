@@ -34,6 +34,9 @@ sparire dei dati se le si tocca nell'ordine sbagliato.
     conversations         SET NULL             la chat WhatsApp si stacca
     gift_cards            SET NULL             si perde chi ha comprato il buono
 
+(`invii_destinatari` non si sposta: dice a quali schede è andato un messaggio
+di massa, e anche quella che resta ha già la sua riga.)
+
 Per questo qui non si cancella niente: la scheda di partenza viene svuotata
 dei suoi collegamenti e poi **disattivata**, come fa già `DELETE
 /api/admin/clients`. La riga resta, con una nota che dice dove è finita. Non

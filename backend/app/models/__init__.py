@@ -17,6 +17,7 @@ from app.models.chat import (
 from app.models.gift_card import GiftCard, GiftCardRedemption, GiftCardStatus
 from app.models.guest_phone_code import GuestPhoneCode
 from app.models.sessione_app import SessioneApp
+from app.models.invio_massa import InvioDestinatario, InvioMassa
 
 __all__ = [
     "User",
@@ -47,4 +48,6 @@ __all__ = [
     "GiftCardStatus",
     "GuestPhoneCode",
     "SessioneApp",
+    "InvioMassa",
+    "InvioDestinatario",
 ]

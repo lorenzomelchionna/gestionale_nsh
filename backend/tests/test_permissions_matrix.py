@@ -117,6 +117,7 @@ EXPECTED_GUARDS = {
     ("DELETE", "/api/admin/extra-days/{extra_day_id}"): "admin",
     ("POST", "/api/admin/messaging/preview"): "admin",
     ("POST", "/api/admin/messaging/send"): "admin",
+    ("GET", "/api/admin/messaging/invii"): "admin",
     ("GET", "/api/admin/payments"): "admin",
     ("POST", "/api/admin/payments"): "admin",
     ("GET", "/api/admin/products"): "staff",

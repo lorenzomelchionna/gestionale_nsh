@@ -95,6 +95,11 @@ celery_app.conf.update(
             "task": "app.tasks.reminders.send_birthday_greetings",
             "schedule": crontab(hour=9, minute=0),
         },
+        # Gli invii di massa rimasti a metà (worker riavviato, Redis giù).
+        "riprendi-invii": {
+            "task": "app.tasks.reminders.riprendi_invii",
+            "schedule": crontab(minute="5-59/10"),
+        },
         # Ogni notte: il registro dei messaggi tiene sei mesi, non di più.
         "pulisci-registro-messaggi": {
             "task": "app.tasks.reminders.pulisci_registro_messaggi",

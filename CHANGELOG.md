@@ -8,6 +8,18 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.20.0] — 2026-12-22
+
+### Novità
+
+- disattivando una persona si vede quanti appuntamenti le restano, e gli orari con la pausa si modificano
+- avviso prima di mettere un appuntamento sopra un altro
+
+### Correzioni
+
+- le richieste senza risposta non bloccano più la cliente, e il codice arriva anche dal Wi-Fi del salone
+- gli slot durano sempre mezz'ora, tolta la scelta dalle impostazioni
+
 ## [1.19.0] — 2026-12-22
 
 ### Novità

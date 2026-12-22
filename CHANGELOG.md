@@ -8,6 +8,18 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.19.0] — 2026-12-22
+
+### Novità
+
+- storni in cassa, rimborso dei buoni e visite coperte da un buono
+
+### Correzioni
+
+- chi compra al banco rientra fra i clienti che hanno comprato un prodotto
+- il codice dei buoni regalo non finisce nel registro accessi
+- spese, assenze e straordinari chiedono conferma prima di eliminare
+
 ## [1.18.0] — 2026-12-22
 
 ### Novità

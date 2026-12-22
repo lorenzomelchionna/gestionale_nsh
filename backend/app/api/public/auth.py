@@ -13,24 +13,25 @@ from app.audit import (
     evento, login_fallito, login_riuscito,
 )
 from app.database import get_db
+from app.dependencies import get_current_client, sessione_corrente
 from app.logging_config import maschera_email, maschera_telefono
-from app.rate_limit import limiter, per_email
-from app.models.client import Client, ClientAccount
+from app.rate_limit import limite_accesso, limiter, per_email
+from app.models.client import Client, ClientAccount, scheda_eliminata
 from app.models.user import User
 from app.schemas.client import (
-    ClientRegister, ClientLoginRequest, DatiRegistrazione, PasswordResetRequest, PasswordReset,
-    EmailVerification, PhoneChange, PhoneChangeResult, PhoneVerification,
+    ClientLoginRequest, ClientPasswordChange, ClientRegister, DatiRegistrazione,
+    EmailVerification, PasswordReset, PasswordResetRequest, PhoneChange, PhoneChangeResult, PhoneVerification,
     PhoneVerificationRequired, PhoneResendResult, ResendResult, VerificationRequired,
 )
 from app.schemas.common import TokenResponse, MessageResponse, RinnovoSessione
 from app.services.email_verification import (
     CODE_TTL_MINUTES, VerificationError, check_code, issue_code,
 )
-from app.services import client_merge, phone_verification, sessioni_app
+from app.services import cambio_password, client_merge, phone_verification, sessioni_app
 from app.services.chat import collega_conversazione
-from app.utils.auth import (
-    hash_password, verify_password, create_access_token, create_refresh_token, decode_token,
-)
+from app.services.accesso import SCHEDA_ELIMINATA
+from app.services.sessioni_sito import token_per, versione_valida
+from app.utils.auth import decode_token, hash_password, verify_password
 from app.utils.nomi import chiave_nome
 from app.utils.email import send_verification_code_email
 from app.utils.whatsapp import send_verification_code_whatsapp
@@ -117,7 +118,10 @@ async def register(
     )).scalar_one_or_none()
 
     if existing and existing.email_verified:
-        raise HTTPException(status_code=400, detail="Email già registrata")
+        raise HTTPException(status_code=400, detail=(
+            "Email già registrata. Accedi con la tua password; se non riesci a "
+            "entrare contatta il salone."
+        ))
 
     # Staff and clients share one sign-in screen, so an address can only mean
     # one account. Salon staff who also want to book do so with another address.
@@ -241,10 +245,9 @@ async def _adopt_salon_record(db: AsyncSession, account: ClientAccount) -> None:
     number or an old address — a couple, a mother and daughter — and whoever
     registers second must not inherit the first one's appointments.
 
-    Matching is exact, including case, because addresses are stored as typed
-    (see the note on case sensitivity in the project's internal notes). A salon record
-    spelled `Mario.Rossi@…` against a sign-up as `mario.rossi@…` therefore
-    stays a separate row: a duplicate to merge by hand, not a wrong merge.
+    Addresses are stored in lower case (`utils/posta.py`), so a record the
+    salon typed as `Mario.Rossi@…` matches a sign-up as `mario.rossi@…`: it is
+    the same mailbox, and the code has just proven who reads it.
     """
     from app.models.appointment import Appointment
 
@@ -426,9 +429,7 @@ async def verify_email(
     )
 
     if account.phone_verified:
-        access = create_access_token(account.id, {"type": "client"})
-        refresh = create_refresh_token(account.id, {"type": "client"})
-        return TokenResponse(access_token=access, refresh_token=refresh)
+        return token_per(account)
 
     sent, numero = await _send_phone_code(db, account)
     return PhoneVerificationRequired(whatsapp_sent=sent, phone=numero)
@@ -500,9 +501,7 @@ async def verify_phone(
         TELEFONO_VERIFICATO, id_account=account.id,
         email=maschera_email(account.email),
     )
-    access = create_access_token(account.id, {"type": "client"})
-    refresh = create_refresh_token(account.id, {"type": "client"})
-    return TokenResponse(access_token=access, refresh_token=refresh)
+    return token_per(account)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -521,8 +520,9 @@ async def refresh(
     Accetta solo refresh token *cliente* — lo scambio dello staff rifiuta
     quelli cliente, questo rifiuta quelli staff, per lo stesso motivo — e
     rilascia solo se varrebbero ancora le condizioni del login: account
-    attivo, email e telefono verificati. Disattivare un account toglie il
-    rinnovo, non solo il prossimo login.
+    attivo, email e telefono verificati, scheda non eliminata. Disattivare un
+    account toglie il rinnovo, non solo il prossimo login; e così cambiare la
+    password (`versione_valida`).
     """
     data = decode_token(payload.refresh_token)
     if not data or not data.get("refresh") or data.get("sub") is None:
@@ -541,13 +541,12 @@ async def refresh(
     if (
         account is None or not account.is_active
         or not account.email_verified or not account.phone_verified
+        or not versione_valida(data, account) or await scheda_eliminata(db, account)
     ):
         evento(TOKEN_RIFIUTATO, motivo="account_non_utilizzabile", punto="rinnovo_portale")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessione scaduta")
 
-    access = create_access_token(account.id, {"type": "client"})
-    refresh_nuovo = create_refresh_token(account.id, {"type": "client"})
-    return TokenResponse(access_token=access, refresh_token=refresh_nuovo)
+    return token_per(account)
 
 
 @router.post("/resend-code", response_model=ResendResult)
@@ -667,7 +666,7 @@ async def change_phone(
 
 
 @router.post("/login", response_model=TokenResponse)
-@limiter.limit("10/minute")
+@limite_accesso
 async def login(
     request: Request, payload: ClientLoginRequest, db: Annotated[AsyncSession, Depends(get_db)]
 ):
@@ -712,10 +711,15 @@ async def login(
             "phone": await phone_verification.numero_in_verifica(db, account),
         })
 
+    if await scheda_eliminata(db, account):
+        evento(
+            LOGIN_BLOCCATO, tipo="client", id_account=account.id,
+            email=maschera_email(account.email), motivo="scheda_eliminata",
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SCHEDA_ELIMINATA)
+
     login_riuscito(tipo="client", id_account=account.id, email=account.email)
-    access = create_access_token(account.id, {"type": "client"})
-    refresh = create_refresh_token(account.id, {"type": "client"})
-    return TokenResponse(access_token=access, refresh_token=refresh)
+    return token_per(account)
 
 
 # La pagina del portale che riceve il link della mail.
@@ -792,3 +796,23 @@ async def reset_password(
         email=maschera_email(account.email), esito="ok",
     )
     return MessageResponse(message="Password aggiornata con successo")
+
+
+@router.post("/change-password", response_model=Optional[TokenResponse])
+@limiter.limit("10/minute")
+async def change_password(
+    request: Request,
+    payload: ClientPasswordChange,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    account: Annotated[ClientAccount, Depends(get_current_client)],
+):
+    """La cliente cambia la sua password, per esempio quella ricevuta al banco."""
+    esito = await cambio_password.cambia(
+        db, account, payload.current_password, payload.new_password,
+        questa=sessione_corrente.get(),
+    )
+    evento(
+        RESET_ESEGUITO, id_account=account.id, email=maschera_email(account.email),
+        esito="ok", via="area_personale",
+    )
+    return esito

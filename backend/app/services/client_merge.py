@@ -10,9 +10,8 @@ possono condividere un numero di casa, e rifiutare la seconda vorrebbe dire
 impedire una cosa legittima per prevenirne una probabile.
 
 La seconda è la registrazione online, ed è deliberata: `_adopt_salon_record`
-collega un account alla scheda del salone solo se l'indirizzo coincide
-**esattamente, maiuscole comprese**. `Mario.Rossi@…` contro `mario.rossi@…`
-restano due righe. È la scelta prudente — un collegamento sbagliato consegna
+collega un account alla scheda del salone solo se l'indirizzo coincide. Due
+indirizzi diversi della stessa persona restano due righe. È la scelta prudente — un collegamento sbagliato consegna
 a qualcuno lo storico di un'altra persona — e questo modulo è il suo
 contrappeso: ciò che il codice non osa dedurre, lo decide una persona che
 conosce le clienti.
@@ -74,6 +73,11 @@ TABELLE = (
     ("conversations", Conversation, Conversation.client_id),
     ("gift_cards", GiftCard, GiftCard.purchaser_client_id),
 )
+
+
+# Scritta nelle note di una scheda svuotata da un'unione. Distingue le schede
+# unite da quelle eliminate, che invece si possono ripristinare.
+TRACCIA_UNIONE = "[unita nella scheda #"
 
 
 @dataclass
@@ -217,7 +221,7 @@ async def esegui(db: AsyncSession, id_destinazione: int, id_origine: int) -> Ant
     # e la nota dice dove è finita: senza, fra un anno una scheda vuota e
     # inattiva non si distingue da un errore di inserimento.
     origine.is_active = False
-    traccia = f"[unita nella scheda #{destinazione.id}]"
+    traccia = f"{TRACCIA_UNIONE}{destinazione.id}]"
     origine.notes = f"{origine.notes.rstrip()}\n{traccia}" if origine.notes else traccia
 
     await db.flush()

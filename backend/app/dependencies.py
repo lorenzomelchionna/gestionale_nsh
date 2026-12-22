@@ -10,6 +10,7 @@ from app.models.user import User, UserRole
 from app.models.client import ClientAccount
 from app.models.sessione_app import SessioneApp
 from app.services import sessioni_app
+from app.services.sessioni_sito import versione_valida
 from app.utils.auth import decode_token
 
 bearer_scheme = HTTPBearer()
@@ -30,16 +31,19 @@ CLIENT_TOKEN_TYPE = "client"
 sessione_corrente: ContextVar[Optional[SessioneApp]] = ContextVar("sessione_corrente", default=None)
 
 
-async def _controlla_sessione_app(
+async def _controlla_sessione(
     db: AsyncSession, payload: dict, soggetto: Union[User, ClientAccount]
 ) -> None:
     """I token dell'app valgono finché la loro sessione è aperta.
 
-    Solo quelli hanno `sid`: un token del sito passa senza interrogazioni in
-    più e si comporta come sempre. Toglierlo a mano non si può, è firmato.
+    Solo quelli hanno `sid`. Un token del sito non ha una riga da controllare:
+    vale finché la sua versione è quella dell'account, che è già caricato.
     """
     if payload.get("sid") is None:
         sessione_corrente.set(None)
+        if not versione_valida(payload, soggetto):
+            token_rifiutato(motivo="sessione_sito_chiusa")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessione chiusa")
         return
     sessione = await sessioni_app.verifica(db, payload, soggetto)
     if sessione is None:
@@ -87,7 +91,7 @@ async def get_current_user(
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utente non trovato")
 
-    await _controlla_sessione_app(db, payload, user)
+    await _controlla_sessione(db, payload, user)
     imposta_attore(user.role.value if hasattr(user.role, "value") else str(user.role), user.id)
     return user
 
@@ -128,7 +132,7 @@ async def get_current_client(
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account non trovato")
 
-    await _controlla_sessione_app(db, payload, account)
+    await _controlla_sessione(db, payload, account)
     imposta_attore("client", account.id)
     return account
 

@@ -2,7 +2,7 @@ import logging
 from typing import Annotated, List
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import func, or_, select
 from app.audit import REGISTRAZIONE, RESET_ESEGUITO, evento
 from app.database import get_db
 from app.logging_config import maschera_email
@@ -38,6 +38,18 @@ def _anteprima_in_schema(a: client_merge.Anteprima) -> MergePreview:
     )
 
 
+async def _pagina(db: AsyncSession, q, page: int, page_size: int) -> PaginatedResponse[ClientOut]:
+    total = (await db.execute(select(func.count()).select_from(q.order_by(None).subquery()))).scalar_one()
+    result = await db.execute(q.offset((page - 1) * page_size).limit(page_size))
+    return PaginatedResponse(
+        items=[ClientOut.model_validate(c) for c in result.scalars().all()],
+        total=total,
+        page=page,
+        page_size=page_size,
+        pages=-(-total // page_size),
+    )
+
+
 @router.get("", response_model=PaginatedResponse[ClientOut])
 async def list_clients(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -50,17 +62,7 @@ async def list_clients(
     # Always ordered: without an order, `offset` over the same query can repeat
     # or skip rows between pages, and the calendar reads all of them to pick a
     # client.
-    q = await ricerca_clienti.filtra(db, q, search)
-
-    total = (await db.execute(select(func.count()).select_from(q.order_by(None).subquery()))).scalar_one()
-    result = await db.execute(q.offset((page - 1) * page_size).limit(page_size))
-    return PaginatedResponse(
-        items=[ClientOut.model_validate(c) for c in result.scalars().all()],
-        total=total,
-        page=page,
-        page_size=page_size,
-        pages=-(-total // page_size),
-    )
+    return await _pagina(db, await ricerca_clienti.filtra(db, q, search), page, page_size)
 
 
 @router.post("", response_model=ClientOut, status_code=status.HTTP_201_CREATED)
@@ -74,6 +76,52 @@ async def create_client(
     await db.flush()
     # Chi ha già scritto in chat prende subito il suo nome vero lì.
     await collega_conversazione(db, client)
+    await db.refresh(client)
+    return ClientOut.model_validate(client)
+
+
+# Prima di `/{client_id}`, che altrimenti leggerebbe «deleted» come un id.
+@router.get("/deleted", response_model=PaginatedResponse[ClientOut])
+async def list_deleted_clients(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_admin)],
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=500),
+    search: str = Query(""),
+):
+    """Le schede eliminate, per ripristinarle. Senza quelle unite a un'altra:
+    sono vuote, e la persona è già in elenco."""
+    q = select(Client).where(
+        Client.is_active == False,  # noqa: E712 — confronto SQL
+        or_(
+            Client.notes.is_(None),
+            ~Client.notes.contains(client_merge.TRACCIA_UNIONE, autoescape=True),
+        ),
+    )
+    return await _pagina(db, await ricerca_clienti.filtra(db, q, search), page, page_size)
+
+
+@router.post("/{client_id}/restore", response_model=ClientOut)
+async def restore_client(
+    client_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_admin)],
+):
+    """Annulla «Elimina»: la scheda torna in elenco, e se aveva un accesso al
+    portale la cliente rientra con la sua password."""
+    client = (await db.execute(
+        select(Client).where(Client.id == client_id)
+    )).scalar_one_or_none()
+    if not client:
+        raise HTTPException(status_code=404, detail="Cliente non trovato")
+    if not client.is_active and client_merge.TRACCIA_UNIONE in (client.notes or ""):
+        raise HTTPException(
+            status_code=400,
+            detail="Questa scheda è stata unita a un'altra: il suo storico è lì.",
+        )
+    client.is_active = True
+    await db.flush()
+    await ricollega_numero(db, client.phone)
     await db.refresh(client)
     return ClientOut.model_validate(client)
 

@@ -158,6 +158,25 @@ limiter = Limiter(
 )
 
 
+def limite_accesso(rotta):
+    """I tetti di una rotta che controlla email e password. Sono quattro
+    (sito, gestionale, portale, app) e aprono gli stessi account, quindi il
+    conto è uno solo: con un contatore per rotta bastava girarle tutte per
+    avere quattro volte i tentativi.
+
+    - Per IP: dieci al minuto.
+    - Per account, da qualunque IP: dieci ogni quarto d'ora e cento al giorno.
+      È quello che ferma chi prova da molti indirizzi. Chi conosce un'email
+      può così tenere occupato il suo accesso, ma non scollega nessuno: chi è
+      già dentro ci resta.
+    """
+    per_ip = limiter.shared_limit("10/minute", scope="accesso")
+    per_account = limiter.shared_limit(
+        "10/15 minutes;100/day", scope="accesso-account", key_func=per_email
+    )
+    return per_account(per_ip(rotta))
+
+
 async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
     """La risposta a chi ha superato il limite.
 

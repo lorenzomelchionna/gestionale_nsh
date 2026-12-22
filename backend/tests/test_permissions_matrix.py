@@ -72,6 +72,9 @@ EXPECTED_GUARDS = {
     ("POST", "/api/admin/clients"): "admin",
     ("DELETE", "/api/admin/clients/{client_id}"): "admin",
     ("GET", "/api/admin/clients/{client_id}"): "staff",
+    # Schede eliminate: solo admin, come eliminare.
+    ("GET", "/api/admin/clients/deleted"): "admin",
+    ("POST", "/api/admin/clients/{client_id}/restore"): "admin",
     ("PUT", "/api/admin/clients/{client_id}"): "admin",
     ("GET", "/api/admin/clients/{client_id}/appointments"): "staff",
     # Unione schede: admin, come `POST /api/admin/clients`. Sposta appuntamenti,
@@ -173,6 +176,7 @@ EXPECTED_GUARDS = {
     # chiede la password — vedi `change_phone`.
     ("POST", "/api/public/auth/change-phone"): "public",
     ("POST", "/api/public/auth/reset-password"): "public",
+    ("POST", "/api/public/auth/change-password"): "client",
     ("GET", "/api/public/availability"): "public",
     ("GET", "/api/public/availability/calendar"): "public",
     # Prenotare senza account: pubbliche per definizione. Il controllo è il

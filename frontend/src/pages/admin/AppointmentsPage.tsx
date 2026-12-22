@@ -8,8 +8,9 @@ import { exportAppointments, getAppointments, getCollaborators, updateAppointmen
 import { useAuthStore } from '@/store/authStore'
 import type { Appointment } from '@/types'
 import Sheet from '@/components/ui/Sheet'
+import { aggiornaAppuntamenti } from '@/utils/aggiorna'
 import {
-  PageHeader, SearchInput, Segmented, EmptyState, SkeletonList, Pagination,
+  PageHeader, SearchInput, Segmented, EmptyState, NonCaricato, SkeletonList, Pagination,
 } from '@/components/ui'
 import clsx from 'clsx'
 
@@ -72,11 +73,12 @@ export default function AppointmentsPage() {
     collaborator_id: collaboratorId === '' ? undefined : collaboratorId,
   }
 
-  const { data, isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['appointments-list', page, filtri],
     queryFn: () => getAppointments({ ...filtri, order: 'desc', page, page_size: 50 }),
   })
 
+  const { data, isLoading } = elenco
   const appointments = data?.items ?? []
   const filtrato = Boolean(
     termine || dateFrom || dateTo || statusFilter || collaboratorId !== ''
@@ -156,6 +158,8 @@ export default function AppointmentsPage() {
 
       {isLoading ? (
         <SkeletonList rows={6} />
+      ) : !data ? (
+        <NonCaricato query={elenco} />
       ) : appointments.length === 0 ? (
         <div className="panel">
           <EmptyState
@@ -307,9 +311,7 @@ function AppointmentSheet({ appointment: a, onClose }: {
     // una cosa sola, non due che si somigliano.
     mutationFn: () => updateAppointment(a.id, { visit_notes: nota.trim() || null }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['appointments-list'] })
-      qc.invalidateQueries({ queryKey: ['appointments'] })
-      qc.invalidateQueries({ queryKey: ['client-appointments'] })
+      void aggiornaAppuntamenti(qc)
       onClose()
     },
   })

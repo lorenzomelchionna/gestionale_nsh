@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { NonCaricato } from '@/components/ui'
 import { Minus, Plus, X } from 'lucide-react'
 import clsx from 'clsx'
 import { getProducts } from '@/services/api'
@@ -47,10 +48,12 @@ export default function ProdottiVenduti({
 
   // La stessa chiave della pagina Prodotti («catalogo» = solo attivi):
   // condividono la cache, e l'incasso la invalida perché la giacenza cambia.
-  const { data, isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['products', 'catalogo'],
     queryFn: () => getProducts({ active_only: true }),
   })
+
+  const { data, isLoading } = elenco
 
   const giaScelti = new Set(righe.map(r => r.product.id))
   const proposte = useMemo(() => {
@@ -74,6 +77,7 @@ export default function ProdottiVenduti({
   return (
     <div className="space-y-2">
       <span className="label block">Prodotti venduti</span>
+      {!data && !isLoading && <NonCaricato compatto query={elenco} titolo="Prodotti non caricati" />}
 
       {righe.map((r, i) => {
         const p = prezzoRiga(r)

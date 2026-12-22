@@ -7,7 +7,8 @@ import type { Expense } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import Conferma from '@/components/admin/Conferma'
 import { testoErrore } from '@/utils/errori'
-import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
+import { aggiornaIncassi } from '@/utils/aggiorna'
+import { PageHeader, EmptyState, SkeletonList, NonCaricato } from '@/components/ui'
 
 const CATEGORIES = ['Affitto', 'Forniture', 'Utenze', 'Acquisto prodotti', 'Marketing', 'Altro']
 
@@ -18,16 +19,20 @@ export default function ExpensesPage() {
   const [dateTo, setDateTo] = useState(today)
   const [showCreate, setShowCreate] = useState(false)
 
-  const { data, isLoading } = useQuery({
+  // Il server vuole tutte e due le date: con una vuota risponde errore.
+  const conDate = Boolean(dateFrom && dateTo)
+  const elenco = useQuery({
     queryKey: ['expenses', dateFrom, dateTo],
     queryFn: () => getExpenses({ date_from: dateFrom, date_to: dateTo }),
+    enabled: conDate,
   })
+  const { data, isLoading } = elenco
 
   const [daEliminare, setDaEliminare] = useState<Expense | null>(null)
 
   const inv = () => {
     qc.invalidateQueries({ queryKey: ['expenses'] })
-    qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+    void aggiornaIncassi(qc)
   }
   const createMut = useMutation({
     mutationFn: createExpense,
@@ -68,6 +73,12 @@ export default function ExpensesPage() {
 
       {isLoading ? (
         <SkeletonList rows={4} />
+      ) : !conDate ? (
+        <div className="panel">
+          <EmptyState icon={TrendingDown} title="Scegli le due date" description="Servono sia «Dal» sia «Al»." />
+        </div>
+      ) : !data ? (
+        <NonCaricato query={elenco} />
       ) : expenses.length === 0 ? (
         <div className="panel">
           <EmptyState

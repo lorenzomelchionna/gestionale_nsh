@@ -12,7 +12,7 @@ import {
 } from 'recharts'
 import { getDashboardStats, getRevenueChart, getYearlyChart } from '@/services/api'
 import { useUIStore } from '@/store/uiStore'
-import { PageHeader, Segmented, SkeletonCards } from '@/components/ui'
+import { PageHeader, Segmented, SkeletonCards, NonCaricato } from '@/components/ui'
 import clsx from 'clsx'
 
 type Period = 'today' | 'week' | 'month' | 'year'
@@ -99,22 +99,28 @@ export default function DashboardPage() {
     color: ink.ink,
   }
 
-  const { data: stats, isLoading } = useQuery({
+  const statsQ = useQuery({
     queryKey: ['dashboard-stats', period, giorno],
     queryFn: () => getDashboardStats(period, giorno),
   })
 
-  const { data: chartData } = useQuery({
+  const { data: stats, isLoading } = statsQ
+
+  const graficoQ = useQuery({
     queryKey: ['revenue-chart', inCorso ? null : format(fine, 'yyyy-MM-dd')],
     queryFn: () => getRevenueChart(30, inCorso ? undefined : format(fine, 'yyyy-MM-dd')),
     enabled: period !== 'year',
   })
 
-  const { data: yearlyData } = useQuery({
+  const chartData = graficoQ.data
+
+  const annoQ = useQuery({
     queryKey: ['yearly-chart', year],
     queryFn: () => getYearlyChart(year),
     enabled: period === 'year',
   })
+
+  const yearlyData = annoQ.data
 
   const fmt = (n: number) => `€${n.toFixed(2)}`
   const fmtCompact = (n: number) =>
@@ -154,6 +160,8 @@ export default function DashboardPage() {
       {/* KPI cards */}
       {isLoading ? (
         <SkeletonCards count={4} />
+      ) : !stats ? (
+        <NonCaricato query={statsQ} />
       ) : (
         /* One sheet ruled into four cells, not four floating cards: the
            figures are meant to be read across, like a summary line. */
@@ -184,12 +192,12 @@ export default function DashboardPage() {
 
       {period !== 'year' && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {stats && <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="panel p-5">
               <h3 className="font-heading text-lg text-foreground border-b border-rule pb-2.5 mb-4">Incassi per tipo</h3>
               <div className="space-y-3">
-                <Bar label="Servizi" value={stats?.service_revenue ?? 0} total={stats?.total_revenue ?? 1} color="bg-primary" />
-                <Bar label="Prodotti" value={stats?.product_revenue ?? 0} total={stats?.total_revenue ?? 1} color="bg-primary-dark" />
+                <Bar label="Servizi" value={stats.service_revenue ?? 0} total={stats.total_revenue} color="bg-primary" />
+                <Bar label="Prodotti" value={stats.product_revenue ?? 0} total={stats.total_revenue} color="bg-primary-dark" />
                 {!!stats?.gift_card_revenue && (
                   <Bar label="Buoni regalo" value={stats.gift_card_revenue} total={stats.total_revenue} color="bg-ink-3" />
                 )}
@@ -198,11 +206,11 @@ export default function DashboardPage() {
             <div className="panel p-5">
               <h3 className="font-heading text-lg text-foreground border-b border-rule pb-2.5 mb-4">Metodo di pagamento</h3>
               <div className="space-y-3">
-                <Bar label="Contanti" value={stats?.cash_revenue ?? 0} total={stats?.total_revenue ?? 1} color="bg-primary" />
-                <Bar label="Carta" value={stats?.card_revenue ?? 0} total={stats?.total_revenue ?? 1} color="bg-ink-3" />
+                <Bar label="Contanti" value={stats.cash_revenue ?? 0} total={stats.total_revenue} color="bg-primary" />
+                <Bar label="Carta" value={stats.card_revenue ?? 0} total={stats.total_revenue} color="bg-ink-3" />
               </div>
             </div>
-          </div>
+          </div>}
 
           <div className="panel p-5">
             <h3 className="font-heading text-lg text-foreground border-b border-rule pb-2.5 mb-4">
@@ -210,6 +218,7 @@ export default function DashboardPage() {
                 ? 'Incassi ultimi 30 giorni'
                 : `Incassi nei 30 giorni fino al ${format(fine, 'd MMM yyyy', { locale: it })}`}
             </h3>
+            {!chartData && !graficoQ.isLoading && <NonCaricato compatto query={graficoQ} />}
             <ResponsiveContainer width="100%" height={180} className="sm:!h-[220px]">
               <AreaChart data={chartData ?? []} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
                 <defs>
@@ -248,14 +257,17 @@ export default function DashboardPage() {
         </>
       )}
 
-      {period === 'year' && (
+      {period === 'year' && !yearlyData && !annoQ.isLoading && (
+        <NonCaricato query={annoQ} titolo="Non siamo riusciti a caricare i mesi" />
+      )}
+      {period === 'year' && yearlyData && (
         <>
           <div className="panel p-5">
             <h3 className="font-heading text-lg text-foreground border-b border-rule pb-2.5 mb-4">
               Ricavi e spese mensili — {year}
             </h3>
             <ResponsiveContainer width="100%" height={220} className="sm:!h-[260px]">
-              <BarChart data={yearlyData ?? []} barCategoryGap="25%" margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
+              <BarChart data={yearlyData} barCategoryGap="25%" margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={ink.rule} vertical={false} />
                 <XAxis dataKey="month" tick={axisTick} tickLine={false} axisLine={false} interval="preserveStartEnd" />
                 <YAxis tick={axisTick} tickLine={false} axisLine={false} width={52} tickFormatter={fmtCompact} />
@@ -286,7 +298,7 @@ export default function DashboardPage() {
               Appuntamenti mensili — {year}
             </h3>
             <ResponsiveContainer width="100%" height={170} className="sm:!h-[190px]">
-              <BarChart data={yearlyData ?? []} barCategoryGap="30%" margin={{ top: 4, right: 4, bottom: 0, left: -24 }}>
+              <BarChart data={yearlyData} barCategoryGap="30%" margin={{ top: 4, right: 4, bottom: 0, left: -24 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={ink.rule} vertical={false} />
                 <XAxis dataKey="month" tick={axisTick} tickLine={false} axisLine={false} interval="preserveStartEnd" />
                 <YAxis tick={axisTick} tickLine={false} axisLine={false} width={40} allowDecimals={false} />
@@ -296,7 +308,7 @@ export default function DashboardPage() {
             </ResponsiveContainer>
           </div>
 
-          <YearlySummary year={year} rows={yearlyData ?? []} fmt={fmt} />
+          <YearlySummary year={year} rows={yearlyData} fmt={fmt} />
         </>
       )}
     </div>

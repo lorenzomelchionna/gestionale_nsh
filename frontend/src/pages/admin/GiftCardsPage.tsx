@@ -14,7 +14,7 @@ import Sheet from '@/components/ui/Sheet'
 import Conferma from '@/components/admin/Conferma'
 import { testoErrore } from '@/utils/errori'
 import {
-  PageHeader, SearchInput, Segmented, EmptyState, SkeletonList, Pagination,
+  PageHeader, SearchInput, Segmented, EmptyState, NonCaricato, SkeletonList, Pagination,
 } from '@/components/ui'
 import clsx from 'clsx'
 
@@ -53,7 +53,7 @@ export default function GiftCardsPage() {
     return () => clearTimeout(t)
   }, [search])
 
-  const { data, isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['gift-cards', page, termine, statusFilter],
     queryFn: () => getGiftCards({
       search: termine || undefined,
@@ -62,6 +62,7 @@ export default function GiftCardsPage() {
     }),
   })
 
+  const { data, isLoading } = elenco
   const cards = data?.items ?? []
   const filtrato = Boolean(termine || statusFilter)
 
@@ -69,11 +70,11 @@ export default function GiftCardsPage() {
   // ancora presentare al banco. È il numero che rende una gift card diversa
   // da un incasso qualunque — quei soldi sono entrati, ma sono già promessi.
   // Su tutti i buoni e non sulla pagina a schermo.
-  const { data: attive } = useQuery({
+  const creditoQ = useQuery({
     queryKey: ['gift-cards', 'attive'],
     queryFn: getGiftCardsAttive,
   })
-  const daOnorare = (attive?.items ?? [])
+  const daOnorare = (creditoQ.data?.items ?? [])
     .reduce((somma, c) => somma + c.balance, 0)
 
   return (
@@ -88,6 +89,9 @@ export default function GiftCardsPage() {
         }
       />
 
+      {!creditoQ.data && !creditoQ.isLoading && data && (
+        <NonCaricato compatto query={creditoQ} titolo="Credito da onorare non disponibile" />
+      )}
       {daOnorare > 0 && (
         <div className="panel px-4 py-3.5 flex items-baseline justify-between gap-3">
           <span className="kicker">Credito ancora da onorare</span>
@@ -112,6 +116,8 @@ export default function GiftCardsPage() {
 
       {isLoading ? (
         <SkeletonList rows={4} />
+      ) : !data ? (
+        <NonCaricato query={elenco} />
       ) : cards.length === 0 ? (
         <div className="panel">
           <EmptyState
@@ -398,13 +404,15 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
   // Cercata per nome invece che scelta da un elenco: al banco si sta
   // chiudendo una cliente precisa, e sfogliare tutti gli appuntamenti del
   // mese per trovarla sarebbe più lento che digitarne il cognome.
-  const { data: visite } = useQuery({
+  const visiteQ = useQuery({
     queryKey: ['gift-card-visite', cercaVisita],
     queryFn: () => getAppointments({
       search: cercaVisita, order: 'desc', page_size: 8,
     }),
     enabled: cercaVisita.trim().length >= 2,
   })
+
+  const visite = visiteQ.data
 
   const riscatta = useMutation({
     mutationFn: () => redeemGiftCard(card.id, {
@@ -564,6 +572,7 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
                 value={cercaVisita}
                 onChange={e => setCercaVisita(e.target.value)}
               />
+              {visiteQ.isError && <NonCaricato compatto query={visiteQ} titolo="Ricerca non riuscita" />}
               {(visite?.items?.length ?? 0) > 0 && (
                 <div className="border border-border divide-y divide-rule-soft max-h-44 overflow-y-auto">
                   {visite!.items.map(a => (

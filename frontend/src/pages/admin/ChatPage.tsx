@@ -14,7 +14,7 @@ import {
 import { useAuthStore } from '@/store/authStore'
 import Sheet from '@/components/ui/Sheet'
 import type { ChatChannelStatus, ChatMedia, ChatMessage, Conversation } from '@/types'
-import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
+import { PageHeader, EmptyState, NonCaricato, SkeletonList } from '@/components/ui'
 import clsx from 'clsx'
 
 export default function ChatPage() {
@@ -38,13 +38,15 @@ export default function ChatPage() {
   // looked wiped — every message was still in the database.
   const [showArchived, setShowArchived] = useState(false)
 
-  const { data: conversations = [], isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['conversations', showArchived],
     queryFn: () => getConversations(showArchived),
     // New messages arrive by webhook, so the list has to poll to notice them.
     // `useChatAlerts` also refreshes it the moment it sees a new message.
     refetchInterval: 10_000,
   })
+
+  const { data: conversations = [], isLoading } = elenco
 
   const { data: status } = useQuery({
     queryKey: ['chat-status'],
@@ -108,6 +110,8 @@ export default function ChatPage() {
 
           {isLoading ? (
             <SkeletonList rows={4} />
+          ) : !elenco.data ? (
+            <NonCaricato query={elenco} />
           ) : conversations.length === 0 ? (
             <div className="card">
               <EmptyState
@@ -241,11 +245,13 @@ function Thread({ conversationId, onBack, onChanged }: {
   const [draft, setDraft] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  const { data: conv, isLoading } = useQuery({
+  const convQ = useQuery({
     queryKey: ['conversation', conversationId],
     queryFn: () => getConversation(conversationId),
     refetchInterval: 10_000,
   })
+
+  const { data: conv, isLoading } = convQ
 
   // Opening the thread clears its unread badge server-side; refresh the list.
   useEffect(() => { if (conv) onChanged() }, [conv?.id])
@@ -305,7 +311,8 @@ function Thread({ conversationId, onBack, onChanged }: {
     },
   })
 
-  if (isLoading || !conv) return <SkeletonList rows={3} />
+  if (isLoading) return <SkeletonList rows={3} />
+  if (!conv) return <NonCaricato query={convQ} />
 
   const windowOpen = conv.can_reply_freely
   const expiresIn = conv.window_expires_at

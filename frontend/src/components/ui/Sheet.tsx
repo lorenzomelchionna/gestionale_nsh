@@ -39,11 +39,16 @@ export default function Sheet({
   size = 'md',
 }: SheetProps) {
   const panelRef = useRef<HTMLDivElement>(null)
+  // Fuori dalle dipendenze: chi apre la finestra passa una funzione nuova a
+  // ogni render, e l'effetto ripartirebbe portando via il cursore dal campo
+  // in cui si sta scrivendo — ogni minuto, con l'agenda che si aggiorna.
+  const chiudi = useRef(onClose)
+  chiudi.current = onClose
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') chiudi.current()
     }
     document.addEventListener('keydown', onKey)
     // Lock background scroll while the sheet is up.
@@ -55,7 +60,7 @@ export default function Sheet({
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 

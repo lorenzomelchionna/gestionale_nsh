@@ -6,7 +6,7 @@ import { format, parseISO } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { getClient, getClientAppointments, updateClient, deleteClient, restoreClient } from '@/services/api'
 import type { Appointment, Client } from '@/types'
-import { SkeletonList } from '@/components/ui'
+import { NonCaricato, SkeletonList } from '@/components/ui'
 import Sheet from '@/components/ui/Sheet'
 import { useAuthStore } from '@/store/authStore'
 import MergeClientsSheet from '@/components/admin/MergeClientsSheet'
@@ -63,17 +63,22 @@ export default function ClientDetailPage() {
     onSuccess: refreshClientLists,
   })
 
-  const { data: client, isLoading } = useQuery({
+  const schedaQ = useQuery({
     queryKey: ['client', clientId],
     queryFn: () => getClient(clientId),
   })
 
-  const { data: appointments } = useQuery({
+  const { data: client, isLoading } = schedaQ
+
+  const storicoQ = useQuery({
     queryKey: ['client-appointments', clientId],
     queryFn: () => getClientAppointments(clientId),
   })
 
-  if (isLoading || !client) return <SkeletonList rows={3} />
+  const appointments = storicoQ.data
+
+  if (isLoading) return <SkeletonList rows={3} />
+  if (!client) return <NonCaricato query={schedaQ} />
 
   const completedAppts = appointments?.filter(a => a.status === 'completed') ?? []
   const totalSpent = completedAppts.reduce((sum, a) => sum + (a.total_price ?? 0), 0)
@@ -254,13 +259,13 @@ export default function ClientDetailPage() {
           <div className="panel grid grid-cols-2">
             <div className="p-4 border-r border-rule-soft">
               <p className="font-heading text-[30px] leading-none text-foreground tabular-nums">
-                {completedAppts.length}
+                {appointments ? completedAppts.length : '–'}
               </p>
               <p className="kicker mt-2">Visite</p>
             </div>
             <div className="p-4">
               <p className="font-heading text-[30px] leading-none text-primary-dark tabular-nums">
-                €{totalSpent.toFixed(0)}
+                {appointments ? `€${totalSpent.toFixed(0)}` : '–'}
               </p>
               <p className="kicker mt-2">Spesa totale</p>
             </div>
@@ -306,7 +311,11 @@ export default function ClientDetailPage() {
             <span className="kicker">Storico appuntamenti</span>
           </div>
 
-          {!appointments?.length ? (
+          {storicoQ.isLoading ? (
+            <p className="note text-center py-10 px-6">Carico lo storico…</p>
+          ) : !appointments ? (
+            <div className="px-4 py-6"><NonCaricato compatto query={storicoQ} /></div>
+          ) : !appointments.length ? (
             <p className="note text-center py-10 px-6">Nessun appuntamento</p>
           ) : (
             <>

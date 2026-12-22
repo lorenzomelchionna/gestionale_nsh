@@ -143,7 +143,8 @@ class RegistroAccessi:
             return
 
         request = Request(scope)
-        percorso = scope.get("path", "")
+        # Il codice di un buono regalo è spendibile da chi lo legge.
+        percorso = re.sub(r"(/by-code/)[^/]+", r"\1***", scope.get("path", ""))
         metodo = scope.get("method", "?")
 
         # Un id per richiesta, per cucire insieme le righe che ne parlano.

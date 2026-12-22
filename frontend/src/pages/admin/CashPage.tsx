@@ -1,15 +1,33 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, parseISO } from 'date-fns'
-import { Plus, Wallet } from 'lucide-react'
-import { getPayments, createPayment } from '@/services/api'
+import clsx from 'clsx'
+import { Plus, Undo2, Wallet } from 'lucide-react'
+import { getPayments, createPayment, reversePayment } from '@/services/api'
 import type { Payment } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import { PageHeader, EmptyState } from '@/components/ui'
+import Conferma from '@/components/admin/Conferma'
+import { testoErrore } from '@/utils/errori'
 import ProdottiVenduti, { type RigaVendita, rigaValida, prezzoRiga, totaleProdotti } from '@/components/admin/ProdottiVenduti'
 
 const METHOD_LABELS: Record<string, string> = { contanti: 'Contanti', carta: 'Carta', misto: 'Misto' }
-const TYPE_LABELS: Record<string, string> = { servizio: 'Servizio', prodotto: 'Prodotto' }
+const TYPE_LABELS: Record<string, string> = {
+  servizio: 'Servizio', prodotto: 'Prodotto', 'gift card': 'Buono regalo',
+}
+
+/** I movimenti in uscita (storni e rimborsi) hanno il meno davanti all'euro. */
+const euro = (n: number) => `${n < 0 ? '−' : ''}€${Math.abs(n).toFixed(2)}`
+
+/** Un buono si annulla dalla sua pagina, o resterebbe spendibile. */
+const stornabile = (p: Payment) =>
+  p.amount > 0 && !p.reversed && p.type !== 'gift card'
+
+const etichetta = (p: Payment) => {
+  if (p.reverses_payment_id) return `Storno · ${TYPE_LABELS[p.type]}`
+  if (p.amount < 0) return `Rimborso · ${TYPE_LABELS[p.type]}`
+  return TYPE_LABELS[p.type]
+}
 
 /** The tender is named, not colour-coded: the register owns a single hue. */
 function MethodLabel({ method }: { method: string }) {
@@ -46,13 +64,19 @@ export default function CashPage() {
     queryFn: () => getPayments({ date_from: dateFrom + 'T00:00:00', date_to: dateTo + 'T23:59:59' }),
   })
 
-  const inv = () => qc.invalidateQueries({ queryKey: ['payments'] })
+  const [daStornare, setDaStornare] = useState<Payment | null>(null)
+
+  const inv = () => {
+    qc.invalidateQueries({ queryKey: ['payments'] })
+    qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+    qc.invalidateQueries({ queryKey: ['revenue-chart'] })
+    // Una vendita al banco, o il suo storno, cambia la giacenza.
+    qc.invalidateQueries({ queryKey: ['products'] })
+  }
   const createMut = useMutation({
     mutationFn: createPayment,
     onSuccess: () => {
       inv()
-      // Una vendita al banco cambia la giacenza.
-      qc.invalidateQueries({ queryKey: ['products'] })
       setShowCreate(false)
     },
   })
@@ -67,7 +91,7 @@ export default function CashPage() {
       <PageHeader
         title="Cassa"
         action={
-          <button onClick={() => setShowCreate(true)} className="btn-primary">
+          <button onClick={() => { createMut.reset(); setShowCreate(true) }} className="btn-primary">
             <Plus className="w-4 h-4" /> Registra incasso
           </button>
         }
@@ -92,19 +116,19 @@ export default function CashPage() {
         <div className="col-span-2 sm:col-span-1 px-4 py-3.5 border-b border-rule-soft sm:border-b-0 sm:border-r">
           <span className="kicker">Totale incassato</span>
           <p className="font-heading text-[28px] leading-none tabular-nums text-foreground mt-2">
-            €{total.toFixed(2)}
+            {euro(total)}
           </p>
         </div>
         <div className="px-4 py-3.5 border-r border-rule-soft">
           <span className="kicker">Contanti</span>
           <p className="font-heading text-[22px] leading-none tabular-nums text-ink-2 mt-2">
-            €{cash.toFixed(2)}
+            {euro(cash)}
           </p>
         </div>
         <div className="px-4 py-3.5">
           <span className="kicker">Carta</span>
           <p className="font-heading text-[22px] leading-none tabular-nums text-ink-2 mt-2">
-            €{card.toFixed(2)}
+            {euro(card)}
           </p>
         </div>
       </div>
@@ -119,8 +143,10 @@ export default function CashPage() {
               {payments.map(p => (
                 <div key={p.id} className="px-4 py-3.5">
                   <div className="flex items-baseline justify-between gap-3">
-                    <p className="text-foreground truncate">{TYPE_LABELS[p.type]}</p>
-                    <span className="tabular-nums text-foreground shrink-0">€{p.amount.toFixed(2)}</span>
+                    <p className="text-foreground truncate">{etichetta(p)}</p>
+                    <span className={clsx('tabular-nums shrink-0', p.reversed ? 'line-through text-ink-3' : 'text-foreground')}>
+                      {euro(p.amount)}
+                    </span>
                   </div>
                   <div className="flex items-baseline gap-2.5 mt-1 flex-wrap">
                     <MethodLabel method={p.method} />
@@ -129,17 +155,23 @@ export default function CashPage() {
                     </span>
                     {p.method === 'misto' && p.cash_amount != null && p.card_amount != null && (
                       <span className="text-xs text-muted-foreground tabular-nums">
-                        €{p.cash_amount.toFixed(2)} + €{p.card_amount.toFixed(2)}
+                        {euro(p.cash_amount)} + {euro(p.card_amount)}
                       </span>
                     )}
                   </div>
                   {p.notes && <p className="text-[13px] text-muted-foreground mt-1.5">{p.notes}</p>}
+                  {p.reversed && <p className="text-xs text-ink-3 mt-1">Stornato</p>}
+                  {stornabile(p) && (
+                    <button onClick={() => setDaStornare(p)} className="btn-secondary btn-sm mt-2">
+                      <Undo2 className="w-3.5 h-3.5" /> Storna
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
             <div className="bg-band border-t border-rule px-4 py-3 flex items-baseline justify-between">
               <span className="kicker">Totale incassato</span>
-              <span className="amount">€{total.toFixed(2)}</span>
+              <span className="amount">{euro(total)}</span>
             </div>
           </>
         )}
@@ -155,12 +187,13 @@ export default function CashPage() {
               <th>Metodo</th>
               <th className="!text-right">Importo</th>
               <th>Note</th>
+              <th className="w-px" />
             </tr>
           </thead>
           <tbody>
             {payments.length === 0 && (
               <tr>
-                <td colSpan={5}>
+                <td colSpan={6}>
                   <p className="note text-center py-5">Nessun incasso nel periodo</p>
                 </td>
               </tr>
@@ -170,19 +203,27 @@ export default function CashPage() {
                 <td className="tabular-nums text-ink-2 whitespace-nowrap">
                   {format(parseISO(p.date), 'dd/MM/yyyy HH:mm')}
                 </td>
-                <td>{TYPE_LABELS[p.type]}</td>
+                <td>{etichetta(p)}</td>
                 <td>
                   <div className="flex items-baseline gap-2">
                     <MethodLabel method={p.method} />
                     {p.method === 'misto' && p.cash_amount != null && p.card_amount != null && (
                       <span className="text-xs text-ink-3 tabular-nums whitespace-nowrap">
-                        €{p.cash_amount.toFixed(2)} + €{p.card_amount.toFixed(2)}
+                        {euro(p.cash_amount)} + {euro(p.card_amount)}
                       </span>
                     )}
                   </div>
                 </td>
-                <td className="num">€{p.amount.toFixed(2)}</td>
+                <td className={clsx('num', p.reversed && 'line-through text-ink-3')}>{euro(p.amount)}</td>
                 <td className="text-muted-foreground">{p.notes ?? '–'}</td>
+                <td className="!py-1 text-right whitespace-nowrap">
+                  {p.reversed && <span className="text-xs text-ink-3">Stornato</span>}
+                  {stornabile(p) && (
+                    <button onClick={() => setDaStornare(p)} className="btn-secondary btn-sm">
+                      <Undo2 className="w-3.5 h-3.5" /> Storna
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -193,24 +234,79 @@ export default function CashPage() {
                   <span className="kicker">Totale incassato</span>
                 </td>
                 <td className="num border-t border-rule">
-                  <span className="amount">€{total.toFixed(2)}</span>
+                  <span className="amount">{euro(total)}</span>
                 </td>
-                <td className="border-t border-rule" />
+                <td colSpan={2} className="border-t border-rule" />
               </tr>
             </tfoot>
           )}
         </table>
       </div>
 
+      {daStornare && (
+        <StornoSheet
+          payment={daStornare}
+          onClose={() => setDaStornare(null)}
+          onFatto={() => {
+            inv()
+            // La visita torna da incassare.
+            qc.invalidateQueries({ queryKey: ['appointments'] })
+            qc.invalidateQueries({ queryKey: ['client-appointments'] })
+            setDaStornare(null)
+          }}
+        />
+      )}
+
       {showCreate && (
         <PaymentFormModal
           onClose={() => setShowCreate(false)}
           onSave={(d) => createMut.mutate(d)}
           loading={createMut.isPending}
-          error={createMut.error ? String((createMut.error as any)?.response?.data?.detail ?? 'Errore') : null}
+          error={createMut.error ? testoErrore(createMut.error, 'Incasso non registrato. Riprova.') : null}
         />
       )}
     </div>
+  )
+}
+
+function StornoSheet({ payment: p, onClose, onFatto }: {
+  payment: Payment
+  onClose: () => void
+  onFatto: () => void
+}) {
+  const [motivo, setMotivo] = useState('')
+  const storna = useMutation({
+    mutationFn: () => reversePayment(p.id, motivo.trim()),
+    onSuccess: onFatto,
+  })
+  return (
+    <Conferma
+      titolo="Storna incasso"
+      azione={`Storna ${euro(p.amount)}`}
+      inCorso={storna.isPending}
+      errore={storna.isError ? testoErrore(storna.error, 'Storno non riuscito. Riprova.') : null}
+      disabilitata={!motivo.trim()}
+      onConferma={() => storna.mutate()}
+      onClose={onClose}
+    >
+      <p>
+        {TYPE_LABELS[p.type]} · {METHOD_LABELS[p.method]} · {format(parseISO(p.date), 'dd/MM/yyyy HH:mm')}
+      </p>
+      <p className="text-muted-foreground">
+        Nella cassa di oggi entra una riga di {euro(-p.amount)}; l'incasso resta scritto.
+        {p.type === 'prodotto' && ' I prodotti venduti tornano a magazzino.'}
+        {p.type === 'servizio' && p.appointment_id != null &&
+          ' La visita torna da incassare, dal calendario.'}
+      </p>
+      <div>
+        <label className="label" htmlFor="motivo-storno">Motivo *</label>
+        <input
+          id="motivo-storno" className="input" maxLength={300}
+          placeholder="Es. aveva pagato con carta"
+          value={motivo} onChange={e => setMotivo(e.target.value)}
+        />
+      </div>
+    </Conferma>
   )
 }
 

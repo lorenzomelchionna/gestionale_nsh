@@ -80,6 +80,10 @@ class Appointment(Base):
         "AppointmentService", back_populates="appointment", cascade="all, delete-orphan"
     )
     payments: Mapped[List["Payment"]] = relationship("Payment", back_populates="appointment")
+    # Quanto della visita è stato pagato con dei buoni regalo.
+    gift_card_redemptions: Mapped[List["GiftCardRedemption"]] = relationship(
+        "GiftCardRedemption", back_populates="appointment"
+    )
     # L'appuntamento che questa richiesta di modifica sostituirebbe.
     sostituisce: Mapped[Optional["Appointment"]] = relationship(
         "Appointment", remote_side="Appointment.id", foreign_keys=[replaces_appointment_id],
@@ -123,6 +127,8 @@ def appointment_detail_loads():
         selectinload(Appointment.appointment_services).selectinload(AppointmentService.service),
         # Per «incassato»: il calendario deve sapere se è già stato pagato.
         selectinload(Appointment.payments),
+        # Per quanto è già coperto da un buono regalo.
+        selectinload(Appointment.gift_card_redemptions),
         # Per una richiesta di modifica, il «prima»: quando, con chi, cosa.
         selectinload(Appointment.sostituisce).selectinload(Appointment.collaborator),
         selectinload(Appointment.sostituisce)

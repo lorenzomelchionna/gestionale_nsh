@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.payment import Payment
 from app.models.product import MovementType, Product, ProductMovement
 from app.schemas.product import ProdottoVenduto
 
@@ -41,8 +42,8 @@ async def scala_venduti(
     *,
     appointment_id: Optional[int],
     nota: str,
-) -> tuple[float, str]:
-    """Scala i prodotti e registra i movimenti; restituisce totale e descrizione.
+) -> tuple[float, str, list[ProductMovement]]:
+    """Scala i prodotti e registra i movimenti; restituisce totale, descrizione e movimenti.
 
     La giacenza blocca, per scelta del salone (2026-10-08): più di quanti ne
     risultano non se ne vendono — 409 col nome del prodotto. Se il conto non
@@ -61,6 +62,7 @@ async def scala_venduti(
     }
     totale = 0.0
     descrizione = []
+    movimenti = []
     for product_id, (quantita, prezzo) in righe_ok.items():
         p = prodotti.get(product_id)
         if p is None or not p.is_active:
@@ -71,10 +73,42 @@ async def scala_venduti(
                 detail=f"Quantità insufficiente: {p.name} — a magazzino {p.quantity}, richiesti {quantita}.",
             )
         p.quantity -= quantita
-        db.add(ProductMovement(
+        movimenti.append(ProductMovement(
             product_id=p.id, type=MovementType.sale, quantity=quantita,
             appointment_id=appointment_id, notes=nota,
         ))
         totale += quantita * prezzo
         descrizione.append(f"{quantita}× {p.name}")
-    return round(totale, 2), ", ".join(descrizione)
+    db.add_all(movimenti)
+    return round(totale, 2), ", ".join(descrizione), movimenti
+
+
+async def collega(db: AsyncSession, incasso: Payment, movimenti: list[ProductMovement]) -> None:
+    """Scrive sui movimenti da quale incasso vengono: serve allo storno."""
+    await db.flush()
+    for m in movimenti:
+        m.payment_id = incasso.id
+
+
+async def rimetti_a_magazzino(db: AsyncSession, incasso: Payment, storno: Payment) -> None:
+    """Rimette in giacenza quello che era uscito con un incasso stornato."""
+    usciti = (await db.execute(
+        select(ProductMovement).where(
+            ProductMovement.payment_id == incasso.id,
+            ProductMovement.type == MovementType.sale,
+        )
+    )).scalars().all()
+    # Stesso ordine di `scala_venduti`, per lo stesso motivo.
+    prodotti = {
+        p.id: p for p in (await db.execute(
+            select(Product).where(Product.id.in_([m.product_id for m in usciti]))
+            .order_by(Product.id).with_for_update()
+        )).scalars()
+    }
+    for m in usciti:
+        prodotti[m.product_id].quantity += m.quantity
+        db.add(ProductMovement(
+            product_id=m.product_id, type=MovementType.load, quantity=m.quantity,
+            appointment_id=m.appointment_id, payment_id=storno.id,
+            notes="Storno di una vendita",
+        ))

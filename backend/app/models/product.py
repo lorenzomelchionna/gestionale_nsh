@@ -95,6 +95,11 @@ class ProductMovement(Base):
     appointment_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("appointments.id", ondelete="SET NULL"), nullable=True
     )
+    # L'incasso (o lo storno) da cui viene il movimento: serve a rimettere a
+    # posto la giacenza quando si storna, e a sapere chi ha comprato al banco.
+    payment_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("payments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     product: Mapped["Product"] = relationship("Product", back_populates="movements")

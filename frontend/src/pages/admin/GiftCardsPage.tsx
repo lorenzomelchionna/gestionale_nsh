@@ -7,10 +7,12 @@ import {
 } from 'lucide-react'
 import {
   getGiftCards, createGiftCard, redeemGiftCard, cancelGiftCard,
-  resendGiftCardEmail, getAppointments,
+  resendGiftCardEmail, getAppointments, getGiftCardsAttive, reverseRedemption,
 } from '@/services/api'
-import type { Appointment, GiftCard, GiftCardStatus } from '@/types'
+import type { Appointment, GiftCard, GiftCardRedemption, GiftCardStatus } from '@/types'
 import Sheet from '@/components/ui/Sheet'
+import Conferma from '@/components/admin/Conferma'
+import { testoErrore } from '@/utils/errori'
 import {
   PageHeader, SearchInput, Segmented, EmptyState, SkeletonList, Pagination,
 } from '@/components/ui'
@@ -66,8 +68,12 @@ export default function GiftCardsPage() {
   // Quanto il salone deve ancora: la somma dei crediti che qualcuno può
   // ancora presentare al banco. È il numero che rende una gift card diversa
   // da un incasso qualunque — quei soldi sono entrati, ma sono già promessi.
-  const daOnorare = cards
-    .filter(c => c.status === 'attiva')
+  // Su tutti i buoni e non sulla pagina a schermo.
+  const { data: attive } = useQuery({
+    queryKey: ['gift-cards', 'attive'],
+    queryFn: getGiftCardsAttive,
+  })
+  const daOnorare = (attive?.items ?? [])
     .reduce((somma, c) => somma + c.balance, 0)
 
   return (
@@ -221,6 +227,7 @@ function CreateSheet({ onClose }: { onClose: () => void }) {
       // La vendita è un incasso di oggi: la cassa cambia adesso, non quando
       // il buono verrà speso.
       qc.invalidateQueries({ queryKey: ['payments'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       onClose()
     },
   })
@@ -371,7 +378,22 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
   const [cercaVisita, setCercaVisita] = useState('')
   const [visita, setVisita] = useState<Appointment | null>(null)
 
-  const aggiorna = () => qc.invalidateQueries({ queryKey: ['gift-cards'] })
+  // Annullandolo va detto se si restituiscono dei soldi: nessuna scelta già
+  // fatta, o la cassa resterebbe sbagliata per distrazione.
+  const [rimborso, setRimborso] = useState<'no' | 'contanti' | 'carta' | null>(null)
+  // `null` = non toccato: segue il residuo, che uno storno può aver cambiato.
+  const [quantoScritto, setQuanto] = useState<string | null>(null)
+  const quanto = quantoScritto ?? card.balance.toFixed(2)
+  const [daStornare, setDaStornare] = useState<GiftCardRedemption | null>(null)
+  const quantoRimborso = Number(quanto.replace(',', '.'))
+  const annulloOk = card.balance <= 0 || rimborso === 'no' ||
+    (rimborso !== null && quantoRimborso > 0 && quantoRimborso <= card.balance)
+
+  const aggiorna = () => {
+    qc.invalidateQueries({ queryKey: ['gift-cards'] })
+    // Quanto resta da incassare a una visita dipende dai buoni.
+    qc.invalidateQueries({ queryKey: ['appointments'] })
+  }
 
   // Cercata per nome invece che scelta da un elenco: al banco si sta
   // chiudendo una cliente precisa, e sfogliare tutti gli appuntamenti del
@@ -394,8 +416,21 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
     },
   })
   const storna = useMutation({
-    mutationFn: () => cancelGiftCard(card.id, motivo.trim() || undefined),
-    onSuccess: () => { aggiorna(); onClose() },
+    mutationFn: () => cancelGiftCard(card.id, {
+      reason: motivo.trim() || undefined,
+      ...(card.balance > 0 && rimborso && rimborso !== 'no'
+        ? { refund_amount: quantoRimborso, refund_method: rimborso } : {}),
+    }),
+    onSuccess: () => {
+      aggiorna()
+      qc.invalidateQueries({ queryKey: ['payments'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      onClose()
+    },
+  })
+  const stornaPrelievo = useMutation({
+    mutationFn: (r: GiftCardRedemption) => reverseRedemption(card.id, r.id),
+    onSuccess: () => { aggiorna(); setDaStornare(null) },
   })
   const rimanda = useMutation({
     mutationFn: () => resendGiftCardEmail(card.id, nuovaEmail.trim() || undefined),
@@ -471,6 +506,7 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
           )}
         </Row>
         {card.cancel_reason && <Row label="Motivo storno">{card.cancel_reason}</Row>}
+        {card.refund_amount != null && <Row label="Rimborsato">€{card.refund_amount.toFixed(2)}</Row>}
       </div>
 
       {spendibile && (
@@ -568,12 +604,41 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
                       {r.appointment_label}
                     </span>
                   )}
+                  {r.reverses_redemption_id != null && <span className="block text-ink-3">Storno</span>}
                 </span>
-                <span className="amount shrink-0">−€{r.amount.toFixed(2)}</span>
+                <span className="flex items-center gap-2 shrink-0">
+                  <span className={clsx('amount', r.reversed && 'line-through')}>
+                    {r.amount < 0 ? '+' : '−'}€{Math.abs(r.amount).toFixed(2)}
+                  </span>
+                  {r.amount > 0 && !r.reversed && card.status !== 'annullata' && (
+                    <button
+                      type="button" className="btn-secondary btn-sm"
+                      onClick={() => { stornaPrelievo.reset(); setDaStornare(r) }}
+                    >
+                      Storna
+                    </button>
+                  )}
+                </span>
               </div>
             ))}
           </div>
         </div>
+      )}
+
+      {daStornare && (
+        <Conferma
+          titolo="Storna il prelievo"
+          azione={`Rimetti €${daStornare.amount.toFixed(2)} sul buono`}
+          inCorso={stornaPrelievo.isPending}
+          errore={stornaPrelievo.isError ? testoErrore(stornaPrelievo.error, 'Storno non riuscito. Riprova.') : null}
+          onConferma={() => stornaPrelievo.mutate(daStornare)}
+          onClose={() => setDaStornare(null)}
+        >
+          <p>
+            Il credito torna spendibile e il prelievo resta scritto come stornato.
+            {daStornare.appointment_label && ` La visita (${daStornare.appointment_label}) torna senza buono.`}
+          </p>
+        </Conferma>
       )}
 
       {card.status !== 'annullata' && (
@@ -597,6 +662,14 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
                 {rimanda.isPending ? 'Invio...' : 'Invia'}
               </button>
             </div>
+            {rimanda.isError && (
+              <p role="alert" className="text-[13px] text-danger">
+                {testoErrore(rimanda.error, 'Email non rimandata. Riprova.')}
+              </p>
+            )}
+            {rimanda.isSuccess && (
+              <p className="text-[13px] text-muted-foreground">Email in partenza.</p>
+            )}
           </div>
 
           {!showCancel ? (
@@ -613,9 +686,42 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
                 Il buono non sarà più spendibile. Quello che è già stato speso
                 resta scritto.
               </p>
+              {card.balance > 0 && (
+                <div className="space-y-2">
+                  <span className="kicker">Restituisci dei soldi?</span>
+                  <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Rimborso">
+                    {([['no', 'No'], ['contanti', 'Contanti'], ['carta', 'Carta']] as const).map(([v, nome]) => (
+                      <button
+                        key={v} type="button" role="radio" aria-checked={rimborso === v}
+                        onClick={() => setRimborso(v)}
+                        className={clsx(
+                          'min-h-touch border text-sm transition-colors',
+                          rimborso === v
+                            ? 'border-primary bg-primary/10 text-foreground font-medium'
+                            : 'border-border text-ink-2 hover:border-primary/60',
+                        )}
+                      >
+                        {nome}
+                      </button>
+                    ))}
+                  </div>
+                  {rimborso && rimborso !== 'no' && (
+                    <>
+                      <label className="label" htmlFor="quanto-rimborso">Quanto (€)</label>
+                      <input
+                        id="quanto-rimborso" className="input tabular-nums" inputMode="decimal"
+                        value={quanto} onChange={e => setQuanto(e.target.value)}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Al massimo €{card.balance.toFixed(2)}. Esce dalla cassa di oggi.
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
               <input
                 className="input"
-                placeholder="Motivo (es. rimborsato in contanti)"
+                placeholder="Motivo (facoltativo)"
                 value={motivo}
                 onChange={e => setMotivo(e.target.value)}
               />
@@ -630,12 +736,17 @@ function DetailSheet({ card, onClose }: { card: GiftCard; onClose: () => void })
                 <button
                   type="button"
                   onClick={() => storna.mutate()}
-                  disabled={storna.isPending}
+                  disabled={storna.isPending || !annulloOk}
                   className="btn-danger btn-sm flex-1"
                 >
-                  Conferma storno
+                  Annulla il buono
                 </button>
               </div>
+              {storna.isError && (
+                <p role="alert" className="text-[13px] text-danger">
+                  {testoErrore(storna.error, 'Buono non annullato. Riprova.')}
+                </p>
+              )}
             </div>
           )}
         </div>

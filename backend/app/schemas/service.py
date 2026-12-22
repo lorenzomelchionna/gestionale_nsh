@@ -1,4 +1,5 @@
 from datetime import datetime
+from math import isfinite
 from typing import Optional
 import re
 
@@ -70,11 +71,19 @@ class ServiceBase(BaseModel):
         return self
 
 
+def _prezzo_sensato(v: Optional[float]) -> Optional[float]:
+    if v is not None and (not isfinite(v) or not 0 <= v <= 10_000):
+        raise ValueError("Il prezzo non è valido")
+    return v
+
+
 class ServiceCreate(ServiceBase):
-    pass
+    _prezzo = field_validator("price")(_prezzo_sensato)
 
 
 class ServiceUpdate(ServiceBase):
+    _prezzo = field_validator("price")(_prezzo_sensato)
+
     name: Optional[str] = None
     price: Optional[float] = None
     duration_slots: Optional[int] = Field(default=None, ge=1)

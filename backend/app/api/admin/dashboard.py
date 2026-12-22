@@ -42,6 +42,8 @@ class RiepilogoOut(BaseModel):
     card_revenue: float
     service_revenue: float
     product_revenue: float
+    # Buoni regalo venduti, al netto dei rimborsi.
+    gift_card_revenue: float
     total_expenses: float
     net_margin: float
     appointment_count: int
@@ -92,10 +94,16 @@ async def get_stats(
     payments = pay_result.scalars().all()
 
     total_revenue = sum(float(p.amount) for p in payments)
-    cash_revenue = sum(float(p.amount) for p in payments if p.method == PaymentMethod.cash)
-    card_revenue = sum(float(p.amount) for p in payments if p.method == PaymentMethod.card)
+    # Un incasso misto vale per ognuna delle sue due parti.
+    cash_revenue = sum(
+        float(p.amount if p.method == PaymentMethod.cash else p.cash_amount or 0) for p in payments
+    )
+    card_revenue = sum(
+        float(p.amount if p.method == PaymentMethod.card else p.card_amount or 0) for p in payments
+    )
     service_revenue = sum(float(p.amount) for p in payments if p.type == PaymentType.service)
     product_revenue = sum(float(p.amount) for p in payments if p.type == PaymentType.product)
+    gift_card_revenue = sum(float(p.amount) for p in payments if p.type == PaymentType.gift_card)
 
     # Expenses in period. `Expense.date` è una colonna `Date` senza fuso — il
     # giorno del salone in cui la spesa è stata registrata — quindi si
@@ -139,6 +147,7 @@ async def get_stats(
         "card_revenue": card_revenue,
         "service_revenue": service_revenue,
         "product_revenue": product_revenue,
+        "gift_card_revenue": gift_card_revenue,
         "total_expenses": total_expenses,
         "net_margin": total_revenue - total_expenses,
         "appointment_count": appointment_count,

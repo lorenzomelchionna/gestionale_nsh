@@ -507,6 +507,9 @@ export default function CalendarPage() {
       setSelectedAppointment(null)
     },
   })
+  // L'errore di un incasso non deve ricomparire aprendo un'altra visita.
+  const { reset: dimenticaErrore } = checkoutMut
+  useEffect(() => { dimenticaErrore() }, [selectedAppointment?.id, dimenticaErrore])
   const cancelMut = useMutation({
     mutationFn: ({ id, reason }: { id: number; reason?: string }) => cancelAppointment(id, reason),
     onSuccess: () => { invalidate(); setSelectedAppointment(null) },
@@ -1413,15 +1416,20 @@ function AppointmentModal({
   const isAdmin = useAuthStore(s => s.user?.role === 'admin')
   const [showCheckout, setShowCheckout] = useState(false)
   const [payMethod, setPayMethod] = useState<'contanti' | 'carta' | null>(null)
-  const [payAmount, setPayAmount] = useState(String((appointment.total_price ?? 0).toFixed(2)))
+  const [payAmount, setPayAmount] = useState((appointment.amount_due ?? appointment.total_price ?? 0).toFixed(2))
   const paid = appointment.paid_amount != null
-  const canCheckout = isAdmin && !paid &&
+  const buono = appointment.gift_card_amount ?? 0
+  // Il buono regalo copre tutti i servizi: si chiude senza incassare niente,
+  // tranne eventuali prodotti.
+  const coperta = !paid && !!appointment.settled
+  const canCheckout = isAdmin && !paid && !(coperta && appointment.status === 'completed') &&
     (appointment.status === 'confirmed' || appointment.status === 'completed')
-  const amountValue = Number(payAmount.replace(',', '.'))
+  const amountValue = coperta ? 0 : Number(payAmount.replace(',', '.'))
   const [righeVendita, setRigheVendita] = useState<RigaVendita[]>([])
   const venditaOk = righeVendita.every(rigaValida)
   const totaleVendita = totaleProdotti(righeVendita)
   const totaleIncasso = (amountValue > 0 ? amountValue : 0) + totaleVendita
+  const daPagare = !coperta || totaleVendita > 0
   const [rejectReason, setRejectReason] = useState('')
   const [showRejectForm, setShowRejectForm] = useState(false)
   const [showCancelForm, setShowCancelForm] = useState(false)
@@ -1525,6 +1533,13 @@ function AppointmentModal({
         </div>
         {appointment.notes && <Row label="Note" value={appointment.notes} />}
         {appointment.visit_notes && <Row label="Nota visita" value={appointment.visit_notes} />}
+        {buono > 0 && <Row label="Buono regalo" value={`€${buono.toFixed(2)}`} />}
+        {buono > 0 && !paid && (
+          <Row
+            label="Resta"
+            value={coperta ? 'Niente: saldato col buono' : `€${(appointment.amount_due ?? 0).toFixed(2)}`}
+          />
+        )}
         {paid && (
           <Row
             label="Incassato"
@@ -1550,7 +1565,7 @@ function AppointmentModal({
         )}
         {canCheckout && !showCheckout && !showCompleteForm && (
           <button onClick={() => setShowCheckout(true)} className="btn-primary btn-sm">
-            <Euro className="w-4 h-4" /> Incassa
+            <Euro className="w-4 h-4" /> {coperta ? 'Chiudi, è saldato' : 'Incassa'}
           </button>
         )}
         {appointment.status === 'confirmed' && !showCompleteForm && !showCheckout && (
@@ -1698,17 +1713,28 @@ function AppointmentModal({
           un «contanti» lasciato lì per distrazione sbaglierebbe la cassa. */}
       {showCheckout && (
         <div className="mt-4 border-t border-rule pt-4 space-y-3">
-          <span className="kicker">Incassa</span>
-          <div>
-            <label htmlFor="pay_amount" className="label block mb-1">Servizi (€)</label>
-            <input
-              id="pay_amount"
-              className="input text-lg tabular-nums"
-              inputMode="decimal"
-              value={payAmount}
-              onChange={e => setPayAmount(e.target.value)}
-            />
-          </div>
+          <span className="kicker">{coperta ? 'Chiudi la visita' : 'Incassa'}</span>
+          {coperta ? (
+            <p className="text-sm text-ink-2">
+              I servizi sono già coperti dal buono regalo (€{buono.toFixed(2)}).
+            </p>
+          ) : (
+            <div>
+              <label htmlFor="pay_amount" className="label block mb-1">Servizi (€)</label>
+              <input
+                id="pay_amount"
+                className="input text-lg tabular-nums"
+                inputMode="decimal"
+                value={payAmount}
+                onChange={e => setPayAmount(e.target.value)}
+              />
+              {buono > 0 && (
+                <p className="text-xs text-muted-foreground mt-1.5">
+                  Totale €{(appointment.total_price ?? 0).toFixed(2)}, di cui €{buono.toFixed(2)} già pagati col buono regalo.
+                </p>
+              )}
+            </div>
+          )}
           <ProdottiVenduti righe={righeVendita} onChange={setRigheVendita} />
           {righeVendita.length > 0 && (
             <p className="text-sm flex justify-between border-t border-rule-soft pt-2">
@@ -1716,7 +1742,7 @@ function AppointmentModal({
               <span className="tabular-nums font-medium">Totale €{totaleIncasso.toFixed(2)}</span>
             </p>
           )}
-          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Metodo di pagamento">
+          {daPagare && <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Metodo di pagamento">
             {([
               ['contanti', 'Contanti', Banknote],
               ['carta', 'Carta', CreditCard],
@@ -1737,7 +1763,7 @@ function AppointmentModal({
                 <Icon className="w-4 h-4" /> {label}
               </button>
             ))}
-          </div>
+          </div>}
           {appointment.status === 'confirmed' && (
             <textarea
               className="input text-sm" rows={2}
@@ -1752,8 +1778,9 @@ function AppointmentModal({
               Indietro
             </button>
             <button
-              onClick={() => payMethod && onCheckout({
-                method: payMethod,
+              onClick={() => onCheckout({
+                // Senza niente da pagare il metodo non viene registrato.
+                method: payMethod ?? 'contanti',
                 amount: amountValue,
                 visit_notes: visitNotes.trim() || undefined,
                 products: righeVendita.length > 0
@@ -1762,13 +1789,13 @@ function AppointmentModal({
                     }))
                   : undefined,
               })}
-              disabled={!payMethod || !(amountValue > 0) || !venditaOk || checkoutPending}
+              disabled={(daPagare && !payMethod) || (!coperta && !(amountValue > 0)) || !venditaOk || checkoutPending}
               className="btn-primary btn-sm flex-1 disabled:opacity-50"
             >
               <Euro className="w-4 h-4" />
               {checkoutPending
-                ? 'Incasso…'
-                : `Incassa €${totaleIncasso.toFixed(2)}${payMethod ? ` · ${payMethod}` : ''}`}
+                ? 'Un attimo…'
+                : !daPagare ? 'Chiudi la visita' : `Incassa €${totaleIncasso.toFixed(2)}${payMethod ? ` · ${payMethod}` : ''}`}
             </button>
           </div>
         </div>

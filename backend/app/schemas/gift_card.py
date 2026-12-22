@@ -1,7 +1,7 @@
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.models.gift_card import GiftCardStatus
 from app.models.payment import PaymentMethod
@@ -61,7 +61,21 @@ class GiftCardRedeem(BaseModel):
 
 
 class GiftCardCancel(BaseModel):
+    """Con un rimborso, i soldi escono dalla cassa oggi. Zero = nessun rimborso."""
+
     reason: Optional[str] = Field(None, max_length=500)
+    refund_amount: float = Field(0, ge=0, le=MAX_AMOUNT)
+    refund_method: Optional[Literal["contanti", "carta"]] = None
+
+    @model_validator(mode="after")
+    def _come_si_rimborsa(self) -> "GiftCardCancel":
+        if self.refund_amount > 0 and self.refund_method is None:
+            raise ValueError("Scegli se il rimborso è in contanti o con carta")
+        return self
+
+
+class RedemptionReverse(BaseModel):
+    reason: Optional[str] = Field(None, max_length=300)
 
 
 class GiftCardResend(BaseModel):
@@ -82,6 +96,9 @@ class GiftCardRedemptionOut(BaseModel):
     appointment_label: Optional[str] = None
     notes: Optional[str] = None
     created_at: datetime
+    # Il prelievo che questa riga storna, se è uno storno (importo negativo).
+    reverses_redemption_id: Optional[int] = None
+    reversed: bool = False
 
     @classmethod
     def from_redemption(cls, r) -> "GiftCardRedemptionOut":
@@ -117,6 +134,8 @@ class GiftCardOut(BaseModel):
     # validazione da ORM non lo troverebbe. Lo riempie `from_card`, che è il
     # solo modo previsto di costruire questa risposta.
     status: GiftCardStatus = GiftCardStatus.active
+    # Quanto si è rimborsato annullandolo; `None` se niente.
+    refund_amount: Optional[float] = None
     redemptions: List[GiftCardRedemptionOut] = []
 
     @classmethod
@@ -132,4 +151,9 @@ class GiftCardOut(BaseModel):
         out.redemptions = [
             GiftCardRedemptionOut.from_redemption(r) for r in card.redemptions
         ]
+        stornati = {r.reverses_redemption_id for r in card.redemptions}
+        for r in out.redemptions:
+            r.reversed = r.id in stornati
+        if card.refund_payment is not None:
+            out.refund_amount = -float(card.refund_payment.amount)
         return out

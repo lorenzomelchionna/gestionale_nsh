@@ -1,9 +1,14 @@
 from datetime import datetime
 from typing import Literal, Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from app.models.appointment import AppointmentStatus, AppointmentOrigin
-from app.models.payment import PaymentMethod, PaymentType
+from app.models.payment import PaymentMethod, PaymentType, incassi_validi
 from app.schemas.product import ProdottoVenduto
+
+
+def coperto_da_buoni(a) -> float:
+    """Quanto della visita è pagato con buoni regalo; gli storni sono negativi."""
+    return round(sum(float(r.amount) for r in a.gift_card_redemptions), 2)
 
 
 class AppointmentServiceOut(BaseModel):
@@ -57,13 +62,23 @@ class AppointmentCheckout(BaseModel):
     """
     method: Literal["contanti", "carta"]
     # Precompilato col totale dei servizi, ma modificabile: sconto, un
-    # prodotto aggiunto, un servizio cambiato all'ultimo.
-    amount: float = Field(gt=0, le=10000)
+    # prodotto aggiunto, un servizio cambiato all'ultimo. Zero solo se un buono
+    # regalo copre già tutto: lo controlla la rotta.
+    amount: float = Field(le=10000)
     visit_notes: Optional[str] = None
     # Venduti alla fine della visita (richiesta del 2026-10-08): incassati
     # con lo stesso metodo, in un pagamento di tipo «prodotto» separato da
     # quello dei servizi, e scalati dal magazzino.
     products: List[ProdottoVenduto] = Field(default_factory=list, max_length=30)
+
+    # Non `Field(ge=0)`: il contratto dell'app aveva `gt=0`, e il confronto
+    # prende il cambio di parola per una restrizione.
+    @field_validator("amount")
+    @classmethod
+    def _non_negativo(cls, v: float) -> float:
+        if not v >= 0:
+            raise ValueError("L'importo non può essere negativo")
+        return v
 
 
 class AppointmentReject(BaseModel):
@@ -123,6 +138,12 @@ class AppointmentOutWithNames(AppointmentOut):
     # `None` se non ancora. `misto` anche quando sono due incassi diversi.
     paid_amount: Optional[float] = None
     paid_method: Optional[str] = None
+    # Quanto è stato scalato da buoni regalo per questa visita.
+    gift_card_amount: float = 0.0
+    # Quanto resta da incassare per i servizi, tolti i buoni; 0 se saldata.
+    amount_due: float = 0.0
+    # Saldata: incassata, o coperta per intero da un buono.
+    settled: bool = False
     # I prodotti venduti a questa visita: totale incassato, `None` se nessuno.
     products_paid_amount: Optional[float] = None
     # Una richiesta di modifica della cliente: il «prima», per decidere senza
@@ -149,12 +170,17 @@ class AppointmentOutWithNames(AppointmentOut):
         out.service_names = [s.name for s in servizi]
         out.service_colors = [s.color for s in servizi]
         out.total_price = sum(s.price_snapshot for s in a.appointment_services)
-        incassi = [p for p in (a.payments or []) if p.type == PaymentType.service]
+        incassi = incassi_validi(a.payments or [], PaymentType.service)
         if incassi:
             out.paid_amount = round(sum(float(p.amount) for p in incassi), 2)
             metodi = {p.method.value for p in incassi}
             out.paid_method = metodi.pop() if len(metodi) == 1 else PaymentMethod.mixed.value
-        prodotti = [p for p in (a.payments or []) if p.type == PaymentType.product]
+        buoni = coperto_da_buoni(a)
+        resta = max(0.0, round(out.total_price - buoni, 2))
+        out.gift_card_amount = buoni
+        out.settled = bool(incassi) or (buoni > 0 and resta == 0)
+        out.amount_due = 0.0 if out.settled else resta
+        prodotti = incassi_validi(a.payments or [], PaymentType.product)
         if prodotti:
             out.products_paid_amount = round(sum(float(p.amount) for p in prodotti), 2)
         prima = a.sostituisce if a.replaces_appointment_id else None

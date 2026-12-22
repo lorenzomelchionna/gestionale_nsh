@@ -1,16 +1,17 @@
 from typing import Annotated, Optional
 from datetime import datetime
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func
 from app.database import get_db
-from app.models.payment import Payment
+from app.models.appointment import Appointment
+from app.models.payment import Payment, PaymentType, incassi_validi
 from app.models.user import User
-from app.schemas.payment import PaymentCreate, PaymentOut
+from app.schemas.payment import PaymentCreate, PaymentOut, PaymentReverse
 from app.schemas.common import PaginatedResponse
 from app.dependencies import require_admin
 from app.utils.tempo import istante_da_ingresso
-from app.services.vendite import scala_venduti
+from app.services.vendite import collega, rimetti_a_magazzino, scala_venduti
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
@@ -35,8 +36,17 @@ async def list_payments(
         q = q.where(Payment.date <= istante_da_ingresso(date_to))
     total = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
     result = await db.execute(q.order_by(Payment.date.desc(), Payment.id.desc()).offset((page - 1) * page_size).limit(page_size))
+    righe = result.scalars().all()
+    # Lo storno può essere fuori dalle date chieste: si cerca a parte.
+    stornati = set((await db.execute(
+        select(Payment.reverses_payment_id)
+        .where(Payment.reverses_payment_id.in_([p.id for p in righe]))
+    )).scalars())
+    items = [PaymentOut.model_validate(p) for p in righe]
+    for i in items:
+        i.reversed = i.id in stornati
     return PaginatedResponse(
-        items=[PaymentOut.model_validate(p) for p in result.scalars().all()],
+        items=items,
         total=total, page=page, page_size=page_size, pages=-(-total // page_size),
     )
 
@@ -54,16 +64,91 @@ async def create_payment(
     si registra nemmeno l'incasso. La nota dice cosa è stato venduto, prima
     di quella eventualmente scritta.
     """
+    if payload.appointment_id is not None:
+        await _controlla_visita(db, payload)
     dati = payload.model_dump(exclude={"products"})
+    movimenti = []
     if payload.products:
-        _, descrizione = await scala_venduti(
+        _, descrizione, movimenti = await scala_venduti(
             db, payload.products, appointment_id=payload.appointment_id,
             nota="Vendita in Cassa",
         )
         scritta = (payload.notes or "").strip()
         dati["notes"] = (f"{descrizione} — {scritta}" if scritta else descrizione)[:500]
-    payment = Payment(**dati)
+    payment = Payment(**dati, created_by_id=current_user.id)
     db.add(payment)
+    await collega(db, payment, movimenti)
     await db.flush()
     await db.refresh(payment)
     return PaymentOut.model_validate(payment)
+
+
+async def _controlla_visita(db: AsyncSession, payload: PaymentCreate) -> None:
+    """Come all'«Incassa»: i servizi di una visita non si incassano due volte."""
+    # Bloccata, o un «Incassa» nello stesso istante passerebbe insieme a questo.
+    visita = (await db.execute(
+        select(Appointment.id).where(Appointment.id == payload.appointment_id).with_for_update()
+    )).scalar_one_or_none()
+    if visita is None:
+        raise HTTPException(status_code=400, detail="Appuntamento non trovato")
+    if payload.type != PaymentType.service:
+        return
+    pagamenti = (await db.execute(
+        select(Payment).where(Payment.appointment_id == payload.appointment_id)
+    )).scalars().all()
+    if incassi_validi(pagamenti, PaymentType.service):
+        raise HTTPException(status_code=409, detail="Questo appuntamento è già incassato.")
+
+
+@router.post("/{payment_id}/reverse", response_model=PaymentOut, status_code=201)
+async def reverse_payment(
+    payment_id: int,
+    payload: PaymentReverse,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_admin)],
+):
+    """Storna un incasso sbagliato: una riga uguale e contraria, col motivo.
+
+    La data è quella di oggi, come in una cassa vera: il giorno già chiuso
+    resta com'era. I prodotti venduti tornano a magazzino, e la visita si può
+    incassare di nuovo.
+
+    I buoni regalo no: stornare la vendita lascerebbe in giro un credito
+    spendibile e mai pagato. Si annulla il buono, che fa le due cose insieme.
+    """
+    # Bloccato: due clic insieme vedrebbero entrambi «non ancora stornato».
+    p = (await db.execute(
+        select(Payment).where(Payment.id == payment_id).with_for_update()
+    )).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(status_code=404, detail="Incasso non trovato")
+    if p.type == PaymentType.gift_card:
+        raise HTTPException(
+            status_code=400,
+            detail="È un buono regalo: si annulla dalla pagina Buoni regalo, col rimborso.",
+        )
+    if p.reverses_payment_id is not None or p.amount < 0:
+        raise HTTPException(status_code=400, detail="Uno storno non si può stornare: registra di nuovo l'incasso.")
+    if (await db.execute(
+        select(Payment.id).where(Payment.reverses_payment_id == p.id)
+    )).scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="Questo incasso è già stato stornato.")
+
+    storno = Payment(
+        client_id=p.client_id,
+        appointment_id=p.appointment_id,
+        amount=-p.amount,
+        method=p.method,
+        type=p.type,
+        cash_amount=None if p.cash_amount is None else -p.cash_amount,
+        card_amount=None if p.card_amount is None else -p.card_amount,
+        notes=f"Storno: {payload.reason}",
+        reverses_payment_id=p.id,
+        created_by_id=current_user.id,
+    )
+    db.add(storno)
+    await db.flush()
+    await rimetti_a_magazzino(db, p, storno)
+    await db.flush()
+    await db.refresh(storno)
+    return PaymentOut.model_validate(storno)

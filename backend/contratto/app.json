@@ -185,7 +185,6 @@
    "AppointmentCheckout": {
     "properties": {
      "amount": {
-      "exclusiveMinimum": 0.0,
       "maximum": 10000.0,
       "type": "number"
      },
@@ -301,6 +300,10 @@
        }
       ]
      },
+     "amount_due": {
+      "default": 0.0,
+      "type": "number"
+     },
      "appointment_services": {
       "default": [],
       "items": {
@@ -347,6 +350,10 @@
      "end_time": {
       "format": "date-time",
       "type": "string"
+     },
+     "gift_card_amount": {
+      "default": 0.0,
+      "type": "number"
      },
      "id": {
       "type": "integer"
@@ -465,6 +472,10 @@
        "type": "string"
       },
       "type": "array"
+     },
+     "settled": {
+      "default": false,
+      "type": "boolean"
      },
      "start_time": {
       "format": "date-time",
@@ -1975,6 +1986,20 @@
        }
       ]
      },
+     "reversed": {
+      "default": false,
+      "type": "boolean"
+     },
+     "reverses_payment_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "type": {
       "$ref": "#/components/schemas/PaymentType"
      }
@@ -2581,6 +2606,9 @@
       "format": "date",
       "type": "string"
      },
+     "gift_card_revenue": {
+      "type": "number"
+     },
      "in_corso": {
       "type": "boolean"
      },
@@ -2622,6 +2650,7 @@
      "card_revenue",
      "service_revenue",
      "product_revenue",
+     "gift_card_revenue",
      "total_expenses",
      "net_margin",
      "appointment_count",

@@ -18,9 +18,10 @@ from app.models.user import User, UserRole
 from app.schemas.appointment import (
     AppointmentCheckout, AppointmentComplete, AppointmentCreate, AppointmentUpdate,
     AppointmentOut, AppointmentOutWithNames, AppointmentReject, AppointmentReschedule,
+    coperto_da_buoni,
 )
-from app.models.payment import Payment, PaymentMethod, PaymentType
-from app.services.vendite import scala_venduti
+from app.models.payment import Payment, PaymentMethod, PaymentType, incassi_validi
+from app.services.vendite import collega, scala_venduti
 from app.services import modifiche
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
@@ -468,6 +469,11 @@ async def checkout_appointment(
     Si incassa un appuntamento confermato (e così si completa) o uno già
     completato ma non ancora pagato. Due volte no: un secondo clic, o un
     secondo telefono sullo stesso appuntamento, raddoppierebbe l'incasso.
+    Dopo uno storno sì: l'incasso stornato non conta più.
+
+    Con importo zero solo se un buono regalo copre tutti i servizi: la visita
+    si chiude e non nasce nessun incasso, perché quei soldi sono entrati alla
+    vendita del buono. Gli eventuali prodotti si incassano come sempre.
     """
     # La riga bloccata prima di guardare se è già pagato: due richieste
     # insieme vedrebbero entrambe «non ancora» e incasserebbero entrambe.
@@ -480,13 +486,28 @@ async def checkout_appointment(
             status_code=400,
             detail="Si incassano solo appuntamenti confermati o già completati",
         )
-    gia = [p for p in a.payments if p.type == PaymentType.service]
+    gia = incassi_validi(a.payments, PaymentType.service)
     if gia:
         totale = sum(float(p.amount) for p in gia)
         raise HTTPException(
             status_code=409,
             detail=f"Appuntamento già incassato (€{totale:.2f}).",
         )
+
+    importo = round(payload.amount, 2)
+    if importo == 0:
+        buoni = coperto_da_buoni(a)
+        listino = round(sum(s.price_snapshot for s in a.appointment_services), 2)
+        if buoni <= 0 or buoni < listino:
+            raise HTTPException(
+                status_code=400,
+                detail="Scrivi quanto incassi: nessun buono regalo copre tutta la visita.",
+            )
+        # Qui non nasce un incasso dei servizi a fermare il secondo clic.
+        if a.status == AppointmentStatus.completed and (
+            not payload.products or incassi_validi(a.payments, PaymentType.product)
+        ):
+            raise HTTPException(status_code=409, detail="Appuntamento già chiuso e saldato col buono.")
 
     if a.status == AppointmentStatus.confirmed:
         a.status = AppointmentStatus.completed
@@ -496,27 +517,29 @@ async def checkout_appointment(
 
     # `appointment=a` lo mette anche in `a.payments`, che la risposta legge;
     # `db.add` perché in SQLAlchemy 2 la relazione da sola non lo salva.
-    db.add(Payment(
-        client_id=a.client_id,
-        appointment=a,
-        amount=round(payload.amount, 2),
-        method=PaymentMethod(payload.method),
-        type=PaymentType.service,
-    ))
+    if importo > 0:
+        db.add(Payment(
+            client_id=a.client_id,
+            appointment=a,
+            amount=importo,
+            method=PaymentMethod(payload.method),
+            type=PaymentType.service,
+            created_by_id=current_user.id,
+        ))
     if payload.products:
-        await _vendi_prodotti(db, a, payload)
+        await _vendi_prodotti(db, a, payload, current_user.id)
     await db.flush()
     return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
-async def _vendi_prodotti(db: AsyncSession, a: Appointment, payload: AppointmentCheckout) -> None:
+async def _vendi_prodotti(db: AsyncSession, a: Appointment, payload: AppointmentCheckout, chi: int) -> None:
     """I prodotti comprati alla fine della visita: scalati e incassati.
 
     Tutto dentro la stessa transazione dell'incasso dei servizi: se un
     prodotto non basta, la richiesta fallisce intera — niente servizi
     incassati con mezza vendita, niente giacenza scalata senza il pagamento.
     """
-    totale, descrizione = await scala_venduti(
+    totale, descrizione, movimenti = await scala_venduti(
         db, payload.products, appointment_id=a.id,
         nota=f"Vendita all'incasso della visita #{a.id}",
     )
@@ -525,14 +548,17 @@ async def _vendi_prodotti(db: AsyncSession, a: Appointment, payload: Appointment
     # cosa è stato venduto. Niente pagamento da zero se è tutto omaggio: la
     # giacenza scende lo stesso, perché il prodotto è uscito.
     if totale > 0:
-        db.add(Payment(
+        incasso = Payment(
             client_id=a.client_id,
             appointment=a,
             amount=totale,
             method=PaymentMethod(payload.method),
             type=PaymentType.product,
             notes=descrizione[:500],
-        ))
+            created_by_id=chi,
+        )
+        db.add(incasso)
+        await collega(db, incasso, movimenti)
 
 
 @router.post("/{appointment_id}/complete", response_model=AppointmentOutWithNames)

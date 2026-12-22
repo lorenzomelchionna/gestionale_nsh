@@ -190,6 +190,9 @@ export default function DashboardPage() {
               <div className="space-y-3">
                 <Bar label="Servizi" value={stats?.service_revenue ?? 0} total={stats?.total_revenue ?? 1} color="bg-primary" />
                 <Bar label="Prodotti" value={stats?.product_revenue ?? 0} total={stats?.total_revenue ?? 1} color="bg-primary-dark" />
+                {!!stats?.gift_card_revenue && (
+                  <Bar label="Buoni regalo" value={stats.gift_card_revenue} total={stats.total_revenue} color="bg-ink-3" />
+                )}
               </div>
             </div>
             <div className="panel p-5">
@@ -440,7 +443,8 @@ function Figure({ label, value, sub, gold = false }: {
 function Bar({ label, value, total, color }: {
   label: string; value: number; total: number; color: string
 }) {
-  const pct = total > 0 ? (value / total) * 100 : 0
+  // Con uno storno di un giorno precedente una voce può andare sotto zero.
+  const pct = total > 0 ? Math.min(100, Math.max(0, (value / total) * 100)) : 0
   return (
     <div>
       <div className="flex justify-between text-[13px] mb-1.5">

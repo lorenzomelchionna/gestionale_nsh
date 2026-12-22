@@ -41,8 +41,9 @@ TESTO_APPROVATO_PROMEMORIA = (
     "il {{2}} alle {{3}} con {{4}}. A presto!"
 )
 
-# I quattro avvisi del 2026-12-20, **ancora da far approvare**: sono i testi da
-# mandare a Meta. Se in approvazione cambia una parola, va cambiata anche qui.
+# I quattro avvisi del 2026-12-20, approvati da Meta il 2026-12-22. Annullamento
+# e spostamento sono stati approvati con uno spazio in più («Ciao {{1}} , il
+# tuo…»): qui non c'è di proposito, è un refuso da togliere quando si rifanno.
 # Il motivo scritto dal salone non c'è: è testo libero, e sta nell'email.
 TESTO_APPROVATO_RIFIUTO = (
     "Ciao {{1}}, non possiamo accettare la tua richiesta per il {{2}} alle {{3}}. "

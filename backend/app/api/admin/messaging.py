@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Optional, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import select, and_, extract
+from sqlalchemy import select, and_, extract, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -13,6 +13,7 @@ from app.models.client import Client, scheda_in_uso
 from app.models.appointment import Appointment
 from app.models.booking_config import BookingConfig
 from app.models.invio_massa import InvioMassa
+from app.models.payment import Payment
 from app.models.product import ProductMovement, MovementType
 from app.models.user import User
 from app.services import invii
@@ -95,22 +96,22 @@ async def _resolve_recipients(db: AsyncSession, f: MessageFilter) -> list[Client
     if f.type == "product_buyers":
         if not f.product_id:
             return []
-        # Clients who have a sale movement for product_id (via appointment)
-        subq = (
-            select(Appointment.client_id)
-            .join(ProductMovement, ProductMovement.appointment_id == Appointment.id)
+        # Chi l'ha comprato a una visita o al banco. La vendita stornata non
+        # conta: il prodotto non l'ha portato a casa.
+        stornati = select(Payment.reverses_payment_id).where(Payment.reverses_payment_id.isnot(None))
+        vendite = (
+            select(Appointment.client_id, Payment.client_id)
+            .select_from(ProductMovement)
+            .outerjoin(Appointment, Appointment.id == ProductMovement.appointment_id)
+            .outerjoin(Payment, Payment.id == ProductMovement.payment_id)
             .where(
-                and_(
-                    ProductMovement.product_id == f.product_id,
-                    ProductMovement.type == MovementType.sale,
-                    Appointment.client_id.isnot(None),
-                )
+                ProductMovement.product_id == f.product_id,
+                ProductMovement.type == MovementType.sale,
+                or_(ProductMovement.payment_id.is_(None), ProductMovement.payment_id.not_in(stornati)),
             )
-            .distinct()
         )
-        result = await db.execute(
-            base.where(Client.id.in_(subq))
-        )
+        chi = {c for riga in (await db.execute(vendite)).all() for c in riga if c is not None}
+        result = await db.execute(base.where(Client.id.in_(chi)))
         return list(result.scalars().all())
 
     if f.type == "inactive":

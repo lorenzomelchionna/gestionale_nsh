@@ -76,7 +76,10 @@ async def _prenotazioni_aperte(db: AsyncSession) -> None:
 
 
 @router.post("/code", response_model=GuestCodeSent)
-@limiter.limit("5/hour")
+# Il tetto stretto è per numero, in `guest_verification`. Questo è per IP e
+# largo: dal Wi-Fi del salone tutte le clienti hanno lo stesso indirizzo, e
+# con 5 la sesta in un'ora non riusciva a prenotare.
+@limiter.limit("20/hour")
 async def request_code(
     request: Request, payload: GuestCodeRequest, db: Annotated[AsyncSession, Depends(get_db)]
 ):

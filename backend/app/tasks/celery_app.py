@@ -110,5 +110,10 @@ celery_app.conf.update(
             "task": "app.tasks.reminders.pulisci_sessioni_app",
             "schedule": crontab(hour=3, minute=40),
         },
+        # Ogni notte: le richieste online rimaste senza risposta.
+        "chiudi-richieste-scadute": {
+            "task": "app.tasks.reminders.chiudi_richieste_scadute",
+            "schedule": crontab(hour=3, minute=50),
+        },
     },
 )

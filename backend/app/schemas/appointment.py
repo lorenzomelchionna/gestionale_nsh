@@ -243,7 +243,8 @@ class PortalAppointmentOut(BaseModel):
     service_ids: List[int] = []
     total_price: float = 0.0
     # Fin quando può modificare o annullare da sola (preavviso delle
-    # impostazioni); `None` = nessun limite. La riempie la rotta che elenca.
+    # impostazioni); `None` = nessun limite, come per una richiesta mai
+    # confermata, che si ritira sempre. La riempie la rotta che elenca.
     change_deadline: Optional[datetime] = None
 
     @classmethod

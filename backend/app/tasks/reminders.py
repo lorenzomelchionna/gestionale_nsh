@@ -545,3 +545,25 @@ async def _async_pulisci_sessioni():
             log.info("sessioni dell'app pulite", extra={"righe_cancellate": cancellate})
     finally:
         await task_engine.dispose()
+
+
+# ── Ogni notte: richieste online mai confermate, passate da una settimana ──
+
+@celery_app.task(name="app.tasks.reminders.chiudi_richieste_scadute")
+def chiudi_richieste_scadute():
+    """Annulla le richieste rimaste «in attesa» oltre il loro giorno."""
+    _run_async(_async_chiudi_richieste())
+
+
+async def _async_chiudi_richieste():
+    from app.database import create_task_session_factory
+    from app.services.modifiche import chiudi_scadute
+
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            chiuse = await chiudi_scadute(db)
+            await db.commit()
+            log.info("richieste scadute chiuse", extra={"righe_chiuse": chiuse})
+    finally:
+        await task_engine.dispose()

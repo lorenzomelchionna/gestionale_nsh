@@ -1,6 +1,63 @@
 {
  "components": {
   "schemas": {
+   "AbsenceCreate": {
+    "properties": {
+     "collaborator_id": {
+      "type": "integer"
+     },
+     "end_date": {
+      "format": "date",
+      "type": "string"
+     },
+     "end_time": {
+      "anyOf": [
+       {
+        "format": "time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "start_date": {
+      "format": "date",
+      "type": "string"
+     },
+     "start_time": {
+      "anyOf": [
+       {
+        "format": "time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "type": {
+      "$ref": "#/components/schemas/AbsenceType"
+     }
+    },
+    "required": [
+     "collaborator_id",
+     "start_date",
+     "end_date",
+     "type"
+    ],
+    "type": "object"
+   },
    "AbsenceOut": {
     "properties": {
      "collaborator_id": {
@@ -569,6 +626,18 @@
       ]
      }
     },
+    "type": "object"
+   },
+   "Body_set_product_image_api_admin_products__product_id__image_put": {
+    "properties": {
+     "file": {
+      "contentMediaType": "application/octet-stream",
+      "type": "string"
+     }
+    },
+    "required": [
+     "file"
+    ],
     "type": "object"
    },
    "ChatMediaOut": {
@@ -1357,6 +1426,42 @@
     ],
     "type": "object"
    },
+   "ExtraDayCreate": {
+    "properties": {
+     "collaborator_id": {
+      "type": "integer"
+     },
+     "date": {
+      "format": "date",
+      "type": "string"
+     },
+     "end_time": {
+      "format": "time",
+      "type": "string"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "start_time": {
+      "format": "time",
+      "type": "string"
+     }
+    },
+    "required": [
+     "collaborator_id",
+     "date",
+     "start_time",
+     "end_time"
+    ],
+    "type": "object"
+   },
    "ExtraDayOut": {
     "properties": {
      "collaborator_id": {
@@ -1464,6 +1569,14 @@
      "queued",
      "sent",
      "failed"
+    ],
+    "type": "string"
+   },
+   "MovementType": {
+    "enum": [
+     "carico",
+     "scarico",
+     "vendita"
     ],
     "type": "string"
    },
@@ -1649,6 +1762,176 @@
      "email"
     ],
     "type": "object"
+   },
+   "PaymentCreate": {
+    "properties": {
+     "amount": {
+      "type": "number"
+     },
+     "appointment_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "card_amount": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "cash_amount": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "client_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "method": {
+      "$ref": "#/components/schemas/PaymentMethod"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "products": {
+      "items": {
+       "$ref": "#/components/schemas/ProdottoVenduto"
+      },
+      "maxItems": 30,
+      "type": "array"
+     },
+     "type": {
+      "$ref": "#/components/schemas/PaymentType",
+      "default": "servizio"
+     }
+    },
+    "required": [
+     "amount",
+     "method"
+    ],
+    "type": "object"
+   },
+   "PaymentMethod": {
+    "enum": [
+     "contanti",
+     "carta",
+     "misto"
+    ],
+    "type": "string"
+   },
+   "PaymentOut": {
+    "properties": {
+     "amount": {
+      "type": "number"
+     },
+     "appointment_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "card_amount": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "cash_amount": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "client_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "date": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "method": {
+      "$ref": "#/components/schemas/PaymentMethod"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "type": {
+      "$ref": "#/components/schemas/PaymentType"
+     }
+    },
+    "required": [
+     "id",
+     "amount",
+     "method",
+     "type",
+     "date"
+    ],
+    "type": "object"
+   },
+   "PaymentType": {
+    "enum": [
+     "servizio",
+     "prodotto",
+     "gift card"
+    ],
+    "type": "string"
    },
    "PhoneChange": {
     "properties": {
@@ -1868,6 +2151,164 @@
     ],
     "type": "object"
    },
+   "ProductCreate": {
+    "properties": {
+     "category": {
+      "type": "string"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "is_active": {
+      "default": true,
+      "type": "boolean"
+     },
+     "min_quantity": {
+      "default": 0,
+      "minimum": 0.0,
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "photo_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "purchase_price": {
+      "minimum": 0.0,
+      "type": "number"
+     },
+     "quantity": {
+      "default": 0,
+      "minimum": 0.0,
+      "type": "integer"
+     },
+     "sale_price": {
+      "minimum": 0.0,
+      "type": "number"
+     },
+     "supplier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "purchase_price",
+     "sale_price",
+     "category"
+    ],
+    "type": "object"
+   },
+   "ProductMovementCreate": {
+    "properties": {
+     "appointment_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "product_id": {
+      "type": "integer"
+     },
+     "quantity": {
+      "maximum": 10000.0,
+      "minimum": 1.0,
+      "type": "integer"
+     },
+     "type": {
+      "$ref": "#/components/schemas/MovementType"
+     }
+    },
+    "required": [
+     "product_id",
+     "type",
+     "quantity"
+    ],
+    "type": "object"
+   },
+   "ProductMovementOut": {
+    "properties": {
+     "appointment_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "created_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "product_id": {
+      "type": "integer"
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "type": {
+      "$ref": "#/components/schemas/MovementType"
+     }
+    },
+    "required": [
+     "id",
+     "product_id",
+     "type",
+     "quantity",
+     "created_at"
+    ],
+    "type": "object"
+   },
    "ProductOut": {
     "properties": {
      "category": {
@@ -1940,6 +2381,94 @@
      "id",
      "created_at"
     ],
+    "type": "object"
+   },
+   "ProductUpdate": {
+    "properties": {
+     "category": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "is_active": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "min_quantity": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "purchase_price": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "sale_price": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "supplier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
     "type": "object"
    },
    "ReplyRequest": {
@@ -2145,6 +2674,90 @@
      "id",
      "created_at"
     ],
+    "type": "object"
+   },
+   "ServiceUpdate": {
+    "properties": {
+     "bookable_online": {
+      "default": true,
+      "type": "boolean"
+     },
+     "category": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "color": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "duration_slots": {
+      "anyOf": [
+       {
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "is_active": {
+      "default": true,
+      "type": "boolean"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "price": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "processing_slots": {
+      "default": 0,
+      "minimum": 0.0,
+      "type": "integer"
+     },
+     "slots_before_processing": {
+      "default": 0,
+      "minimum": 0.0,
+      "type": "integer"
+     }
+    },
     "type": "object"
    },
    "SessioneMia": {
@@ -2405,6 +3018,61 @@
     ],
     "type": "object"
    },
+   "UserRole": {
+    "enum": [
+     "admin",
+     "collaborator"
+    ],
+    "type": "string"
+   },
+   "UserWithCollaborator": {
+    "properties": {
+     "collaborator_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "collaborator_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "created_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "email": {
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "is_active": {
+      "type": "boolean"
+     },
+     "role": {
+      "$ref": "#/components/schemas/UserRole"
+     }
+    },
+    "required": [
+     "id",
+     "email",
+     "role",
+     "is_active",
+     "created_at"
+    ],
+    "type": "object"
+   },
    "VerificationRequired": {
     "properties": {
      "email": {
@@ -2452,6 +3120,81 @@
       "schema": {
        "format": "date",
        "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AbsenceOut"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   },
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AbsenceCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AbsenceOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/absences/{absence_id}": {
+   "delete": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "absence_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/absences/{collaborator_id}": {
+   "get": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "collaborator_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
       }
      }
     ],
@@ -3567,6 +4310,108 @@
      }
     },
     "x-permesso": "staff"
+   },
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExtraDayCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtraDayOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/extra-days/{collaborator_id}": {
+   "get": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "collaborator_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ExtraDayOut"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/extra-days/{extra_day_id}": {
+   "delete": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "extra_day_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/payments": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PaymentCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PaymentOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
    }
   },
   "/api/admin/products": {
@@ -3625,6 +4470,182 @@
      }
     },
     "x-permesso": "staff"
+   },
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProductCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/products/movements": {
+   "post": {
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProductMovementCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductMovementOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/products/{product_id}": {
+   "get": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "product_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "staff"
+   },
+   "put": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "product_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProductUpdate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
+  "/api/admin/products/{product_id}/image": {
+   "delete": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "product_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   },
+   "put": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "product_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_set_product_image_api_admin_products__product_id__image_put"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProductOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
    }
   },
   "/api/admin/services": {
@@ -3676,6 +4697,43 @@
     "x-permesso": "staff"
    }
   },
+  "/api/admin/services/{service_id}": {
+   "put": {
+    "parameters": [
+     {
+      "in": "path",
+      "name": "service_id",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ServiceUpdate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServiceOut"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
+   }
+  },
   "/api/admin/settings/chiusure": {
    "get": {
     "responses": {
@@ -3691,6 +4749,26 @@
      }
     },
     "x-permesso": "staff"
+   }
+  },
+  "/api/admin/team": {
+   "get": {
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/UserWithCollaborator"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": ""
+     }
+    },
+    "x-permesso": "admin"
    }
   },
   "/api/admin/team/{user_id}/app-sessions": {

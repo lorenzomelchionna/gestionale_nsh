@@ -153,8 +153,14 @@ export const getCollaborator = (id: number) =>
 export const createCollaborator = (data: Partial<Collaborator>) =>
   api.post<Collaborator>('/admin/collaborators', data).then(r => r.data)
 
-export const updateCollaborator = (id: number, data: Partial<Collaborator>) =>
-  api.put<Collaborator>(`/admin/collaborators/${id}`, data).then(r => r.data)
+/** Disattivare chi ha appuntamenti futuri risponde 409, `motivo:
+    'appuntamenti_futuri'`, finché non si passa `ancheConAppuntamenti`. */
+export const updateCollaborator = (
+  id: number, data: Partial<Collaborator>, ancheConAppuntamenti = false,
+) =>
+  api.put<Collaborator>(`/admin/collaborators/${id}`, data, {
+    params: ancheConAppuntamenti ? { anche_con_appuntamenti: true } : undefined,
+  }).then(r => r.data)
 
 /** The whole left-to-right calendar order, as every collaborator's id. */
 export const reorderCollaborators = (ids: number[]) =>
@@ -268,22 +274,30 @@ export const getAppointmentsInRange = (params: {
 export const getPendingAppointments = () =>
   api.get<Appointment[]>('/admin/appointments/pending').then(r => r.data)
 
+/** Un 409 torna in due casi: salone chiuso (un admin insiste con
+    `forzaChiusura`), oppure persona già impegnata, `motivo: 'sovrapposizione'`
+    (si insiste rimandando senza `controlla`). */
+export interface OpzioniSalvataggio { forzaChiusura?: boolean; controlla?: boolean }
+
+const parametriSalvataggio = ({ forzaChiusura, controlla }: OpzioniSalvataggio) => ({
+  forza_chiusura: forzaChiusura || undefined,
+  controlla_sovrapposizioni: controlla || undefined,
+})
+
 export const createAppointment = (data: {
   client_id: number; collaborator_id: number;
   start_time: string; end_time: string;
   service_ids: number[]; notes?: string
-}, forzaChiusura = false) =>
+}, opzioni: OpzioniSalvataggio = {}) =>
   api.post<Appointment>('/admin/appointments', data, {
-    params: forzaChiusura ? { forza_chiusura: true } : undefined,
+    params: parametriSalvataggio(opzioni),
   }).then(r => r.data)
 
-/** `forzaChiusura`: solo un admin, per spostare in un giorno di chiusura
-    del salone (il server altrimenti risponde 409). */
 export const updateAppointment = (
-  id: number, data: Partial<Appointment> & { service_ids?: number[] }, forzaChiusura = false,
+  id: number, data: Partial<Appointment> & { service_ids?: number[] }, opzioni: OpzioniSalvataggio = {},
 ) =>
   api.put<Appointment>(`/admin/appointments/${id}`, data, {
-    params: forzaChiusura ? { forza_chiusura: true } : undefined,
+    params: parametriSalvataggio(opzioni),
   }).then(r => r.data)
 
 export const confirmAppointment = (id: number) =>

@@ -138,6 +138,7 @@ sviluppo. Per puntare altrove: `TEST_DATABASE_URL=postgresql+asyncpg://...`.
 | `tests/test_contratto_app.py` | Che il server non tolga niente alle app già installate. |
 | `tests/test_sessioni_sito.py` | Che cambiare o reimpostare la password butti fuori anche i browser, non solo i telefoni. |
 | `tests/test_invii_massa.py` | Che un messaggio a molte clienti arrivi una volta sola a ognuna, anche se il worker si ferma a metà o si preme «Invia» due volte. |
+| `tests/test_agenda.py` | Che il salone venga avvisato prima di mettere una cliente sopra un'altra (e possa insistere), che gli slot durino sempre mezz'ora, che le richieste vecchie non blocchino la cliente. |
 | `tests/test_logging.py` | Che nei log non finiscano password, token e codici, e che la riga del registro accessi dica **chi** ha fatto la richiesta. Senza quel campo il registro è un elenco di URL. |
 
 ## Dipendenze e vulnerabilità

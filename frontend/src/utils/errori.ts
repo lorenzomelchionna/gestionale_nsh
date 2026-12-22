@@ -19,11 +19,14 @@ const CAMPI: Record<string, string> = {
 }
 
 interface ErroreHttp {
-  response?: { status?: number; data?: { detail?: unknown } }
+  response?: { status?: number; data?: { detail?: unknown; motivo?: string } }
 }
 
 /** Lo stato HTTP; `undefined` se il server non ha risposto affatto. */
 export const statoErrore = (err: unknown) => (err as ErroreHttp)?.response?.status
+
+/** Perché il server ha detto di no, quando lo stato da solo non basta. */
+export const motivoErrore = (err: unknown) => (err as ErroreHttp)?.response?.data?.motivo
 
 export function testoErrore(err: unknown, predefinito: string): string {
   const risposta = (err as ErroreHttp)?.response

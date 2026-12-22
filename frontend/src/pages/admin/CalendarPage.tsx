@@ -19,6 +19,7 @@ import {
   appuntamentiFra, assenzeFra, chiusureDaCopia, conRiserva, copre, straordinariFra,
 } from '@/offline/agenda'
 import { errorText } from '@/components/admin/ClientFormSheet'
+import { motivoErrore, statoErrore } from '@/utils/errori'
 import type { Absence, Appointment, ChiusuraSalone, Client, Collaborator, ExtraWorkDay } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import CalendarioMese from '@/components/ui/CalendarioMese'
@@ -341,6 +342,9 @@ export default function CalendarPage() {
   const { data: apptsData, isError: apptsError } = useQuery({
     queryKey: ['appointments', dateFrom, dateTo, selectedCollaboratorId],
     networkMode: 'always',
+    // Il calendario resta aperto tutto il giorno: senza, una prenotazione
+    // dal portale o da un altro telefono non si vedeva finché non si toccava.
+    refetchInterval: 60_000,
     // Senza rete, la copia salvata in questo browser (`offline/agenda.ts`),
     // purché copra almeno un capo dei giorni in vista.
     queryFn: () => conRiserva(
@@ -383,9 +387,14 @@ export default function CalendarPage() {
     a => a.status !== 'cancelled' && a.status !== 'rejected'
   )
   const collaborators = collabsData?.items ?? []
-  const visibleCollabs = selectedCollaboratorId
-    ? collaborators.filter(c => c.id === selectedCollaboratorId)
+  // Chi è stato disattivato ma ha ancora appuntamenti nei giorni in vista:
+  // senza la sua colonna quelle clienti non si vedrebbero da nessuna parte.
+  const conInattivi = collabsData
+    ? [...collaborators, ...nonPiuAttivi(appointments, collaborators)]
     : collaborators
+  const visibleCollabs = selectedCollaboratorId
+    ? conInattivi.filter(c => c.id === selectedCollaboratorId)
+    : conInattivi
 
   // Assenze e permessi dei giorni in vista. Prima la griglia non li chiedeva:
   // un permesso bloccava le prenotazioni online ma qui l'ora sembrava libera.
@@ -440,17 +449,26 @@ export default function CalendarPage() {
 
   const isAdmin = useAuthStore(s => s.user?.role === 'admin')
   const moveMut = useMutation({
-    mutationFn: ({ id, start_time, end_time, collaborator_id, forza }: {
-      id: number; start_time: string; end_time: string; collaborator_id: number; forza?: boolean
-    }) => updateAppointment(id, { start_time, end_time, collaborator_id }, forza),
+    mutationFn: ({ id, start_time, end_time, collaborator_id, forza, sopra }: {
+      id: number; start_time: string; end_time: string; collaborator_id: number
+      forza: boolean; sopra: boolean
+    }) => updateAppointment(
+      id, { start_time, end_time, collaborator_id }, { forzaChiusura: forza, controlla: !sopra },
+    ),
     onSuccess: invalidate,
   })
-  // 409 sul giorno: il salone è chiuso. Un admin può confermare e forzare.
-  const moveChiuso = moveMut.isError && (moveMut.error as { response?: { status?: number } })?.response?.status === 409
+  // Due 409 diversi. Sopra un'altra cliente può insistere chiunque; a salone
+  // chiuso solo un admin.
+  const moveSopra = moveMut.isError && motivoErrore(moveMut.error) === 'sovrapposizione'
+  const moveChiuso = moveMut.isError && !moveSopra && statoErrore(moveMut.error) === 409
+
+  const attivi = useMemo(() => new Set(collabsData?.items.map(c => c.id)), [collabsData])
 
   const handleDrop = useCallback((dropDate: Date, collaboratorId: number, relativeY: number) => {
     const ds = dragState.current
     if (!ds) return
+    // A chi non lavora più qui non si dà niente di nuovo.
+    if (collaboratorId !== ds.collaboratorId && !attivi.has(collaboratorId)) return
     const snappedMin = Math.floor(relativeY / SLOT_HEIGHT) * 30
     const clampedMin = Math.max(0, Math.min(snappedMin, (endHour - startHour) * 60 - ds.durationMin))
     const start = new Date(dropDate)
@@ -458,12 +476,13 @@ export default function CalendarPage() {
     const end = addMinutes(start, ds.durationMin)
     setPendingMove({ id: ds.id, start, end, collaboratorId, originalCollaboratorId: ds.collaboratorId })
     dragState.current = null
-  }, [endHour, startHour])
+  }, [endHour, startHour, attivi])
 
   // Drop on top of another appointment → start exactly at its end (no snap)
   const handleDropOnAppointment = useCallback((targetAppt: Appointment) => {
     const ds = dragState.current
     if (!ds || ds.id === targetAppt.id) return
+    if (targetAppt.collaborator_id !== ds.collaboratorId && !attivi.has(targetAppt.collaborator_id)) return
     const start = parseISO(targetAppt.end_time)
     const end = addMinutes(start, ds.durationMin)
     setPendingMove({
@@ -474,7 +493,7 @@ export default function CalendarPage() {
       originalCollaboratorId: ds.collaboratorId,
     })
     dragState.current = null
-  }, [])
+  }, [attivi])
 
   const confirmMut = useMutation({ mutationFn: confirmAppointment, onSuccess: invalidate })
   const rejectMut = useMutation({
@@ -723,7 +742,7 @@ export default function CalendarPage() {
                   gridHeight={gridHeight}
                   timeToY={timeToY}
                   durationToH={durationToH}
-                  onSlotClick={(d) => handleSlotClick(d, collab.id)}
+                  onSlotClick={(d) => { if (attivi.has(collab.id)) handleSlotClick(d, collab.id) }}
                   onAppointmentClick={(a) => { if (!didDrag.current) setSelectedAppointment(a); didDrag.current = false }}
                   dragState={dragState}
                   didDrag={didDrag}
@@ -791,8 +810,8 @@ export default function CalendarPage() {
 
       {/* Move confirmation modal */}
       {pendingMove && (() => {
-        const fromCollab = collaborators.find(c => c.id === pendingMove.originalCollaboratorId)
-        const toCollab = collaborators.find(c => c.id === pendingMove.collaboratorId)
+        const fromCollab = conInattivi.find(c => c.id === pendingMove.originalCollaboratorId)
+        const toCollab = conInattivi.find(c => c.id === pendingMove.collaboratorId)
         const spostato = appointments.find(a => a.id === pendingMove.id)
         const orarioCambiato = !!spostato && parseISO(spostato.start_time).getTime() !== pendingMove.start.getTime()
         const collabChanged = pendingMove.collaboratorId !== pendingMove.originalCollaboratorId
@@ -816,11 +835,14 @@ export default function CalendarPage() {
                         start_time: pendingMove.start.toISOString(),
                         end_time: pendingMove.end.toISOString(),
                         collaborator_id: pendingMove.collaboratorId,
-                        forza: moveChiuso && isAdmin,
+                        // Un sì già dato resta, se il server ha poi un'altra
+                        // obiezione: sono due domande in fila.
+                        forza: isAdmin && (moveChiuso || (moveMut.isError && !!moveMut.variables?.forza)),
+                        sopra: moveSopra || (moveMut.isError && !!moveMut.variables?.sopra),
                       }, { onSuccess: () => setPendingMove(null) })
                     }}
                   >
-                    {moveMut.isPending ? 'Salvataggio...' : moveChiuso ? 'Sposta comunque' : 'Conferma'}
+                    {moveMut.isPending ? 'Salvataggio...' : moveChiuso || moveSopra ? 'Sposta comunque' : 'Conferma'}
                   </button>
                 )}
               </>
@@ -848,6 +870,7 @@ export default function CalendarPage() {
                 <p className="text-danger">
                   {errorText(moveMut.error)}
                   {moveChiuso && isAdmin && ' Come admin puoi spostarlo comunque.'}
+                  {moveSopra && ' Vuoi spostarlo comunque?'}
                 </p>
               )}
             </div>
@@ -856,6 +879,22 @@ export default function CalendarPage() {
       })()}
     </div>
   )
+}
+
+/** Le persone non più attive a cui appartiene almeno uno di questi
+    appuntamenti. Il nome viene dall'appuntamento: c'è anche nella copia per
+    quando manca internet. */
+function nonPiuAttivi(appuntamenti: Appointment[], attivi: Collaborator[]): Collaborator[] {
+  const visti = new Set(attivi.map(c => c.id))
+  return appuntamenti.flatMap(a => {
+    if (visti.has(a.collaborator_id)) return []
+    visti.add(a.collaborator_id)
+    return [{
+      id: a.collaborator_id, first_name: a.collaborator_name || 'Senza nome', last_name: 'non in servizio',
+      phone: null, email: null, photo_url: null, is_active: false, visible_online: false,
+      color: '#999999', created_at: '', schedules: [], service_ids: [],
+    }]
+  })
 }
 
 // ── Day column ────────────────────────────────────────────────────
@@ -1450,7 +1489,9 @@ function AppointmentModal({
 
   const updateMut = useMutation({
     mutationFn: (data: Parameters<typeof updateAppointment>[1]) =>
-      updateAppointment(appointment.id, data),
+      // Accorciando non si finisce su nessuno: il controllo serve ad allungare,
+      // se intanto qualcuno ha prenotato subito dopo.
+      updateAppointment(appointment.id, data, { controlla: true }),
     onSuccess: () => { onInvalidate(); onClose() },
   })
 
@@ -1633,7 +1674,7 @@ function AppointmentModal({
             </button>
           </div>
           {earlyEndError && <p className="text-xs text-danger">{earlyEndError}</p>}
-          {updateMut.isError && <p className="text-xs text-danger">Errore nel salvataggio. Riprova.</p>}
+          {updateMut.isError && <p className="text-xs text-danger">{errorText(updateMut.error)}</p>}
         </div>
       )}
 
@@ -1672,7 +1713,7 @@ function AppointmentModal({
             </button>
           </div>
           {resizeError && <p className="text-xs text-danger">{resizeError}</p>}
-          {updateMut.isError && <p className="text-xs text-danger">Errore nel salvataggio. Riprova.</p>}
+          {updateMut.isError && <p className="text-xs text-danger">{errorText(updateMut.error)}</p>}
         </div>
       )}
 
@@ -1957,10 +1998,20 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   })
 
   const createMut = useMutation({
-    mutationFn: ({ dati, forza }: { dati: Parameters<typeof createAppointment>[0]; forza: boolean }) =>
-      createAppointment(dati, forza),
+    mutationFn: ({ dati, forza, sopra }: {
+      dati: Parameters<typeof createAppointment>[0]; forza: boolean; sopra: boolean
+    }) => createAppointment(dati, { forzaChiusura: forza, controlla: !sopra }),
     onSuccess: onCreated,
   })
+  const giaPreso = createMut.isError && motivoErrore(createMut.error) === 'sovrapposizione'
+
+  // Il «crea comunque» vale per quello che si è appena letto: cambiando
+  // persona, orario o servizi si ricomincia da capo.
+  const { reset: dimenticaErrore } = createMut
+  useEffect(() => {
+    setConfirmClosed(false)
+    dimenticaErrore()
+  }, [selectedCollabId, startTime, selectedServiceIds, dimenticaErrore])
 
   const totalSlots = useMemo(() => {
     const services = servicesData?.items ?? []
@@ -1989,7 +2040,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
     return c.dal <= iso && iso <= c.al
   })
 
-  const doCreate = () => {
+  const doCreate = (sopra: boolean) => {
     createMut.mutate({
       dati: {
         client_id: selectedClientId!,
@@ -2000,6 +2051,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
         notes: notes || undefined,
       },
       forza: salonChiuso && isAdmin,
+      sopra,
     })
   }
 
@@ -2010,7 +2062,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
       setConfirmClosed(true)
       return
     }
-    doCreate()
+    doCreate(false)
   }
 
   const allClients = clientsData?.items ?? []
@@ -2376,7 +2428,25 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
             <textarea className="input" rows={2} value={notes} onChange={e => setNotes(e.target.value)} />
           </div>
 
-          {confirmClosed && (
+          {giaPreso && (
+            <div role="alert" className="border border-primary/50 bg-primary/10 p-3 text-sm text-primary space-y-2">
+              <p className="font-medium">⚠ {errorText(createMut.error)} Vuoi procedere comunque?</p>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => createMut.reset()} className="flex-1 btn-secondary text-sm py-1">
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  onClick={() => doCreate(true)}
+                  className="flex-1 bg-primary hover:bg-primary text-white text-sm py-1 font-medium transition-colors"
+                >
+                  Sì, crea comunque
+                </button>
+              </div>
+            </div>
+          )}
+
+          {confirmClosed && !giaPreso && (
             <div className="border border-primary/50 bg-primary/10 p-3 text-sm text-primary space-y-2">
               <p className="font-medium">
                 {permitOverlap && !isClosedDay(selectedDate)
@@ -2395,7 +2465,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
                 </button>
                 {!(salonChiuso && !isAdmin) && <button
                   type="button"
-                  onClick={doCreate}
+                  onClick={() => doCreate(false)}
                   disabled={createMut.isPending}
                   className="flex-1 bg-primary hover:bg-primary text-white text-sm py-1 font-medium transition-colors disabled:opacity-60"
                 >
@@ -2405,11 +2475,11 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
             </div>
           )}
 
-          {createMut.isError && (
+          {createMut.isError && !giaPreso && (
             <p className="text-sm text-danger">{errorText(createMut.error)}</p>
           )}
 
-          {!confirmClosed && (
+          {!confirmClosed && !giaPreso && (
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={onClose} className="btn-secondary text-sm py-1.5">Annulla</button>
               <button

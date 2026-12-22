@@ -5,6 +5,8 @@ import { Plus, Trash2, TrendingDown } from 'lucide-react'
 import { getExpenses, createExpense, deleteExpense } from '@/services/api'
 import type { Expense } from '@/types'
 import Sheet from '@/components/ui/Sheet'
+import Conferma from '@/components/admin/Conferma'
+import { testoErrore } from '@/utils/errori'
 import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
 
 const CATEGORIES = ['Affitto', 'Forniture', 'Utenze', 'Acquisto prodotti', 'Marketing', 'Altro']
@@ -21,12 +23,21 @@ export default function ExpensesPage() {
     queryFn: () => getExpenses({ date_from: dateFrom, date_to: dateTo }),
   })
 
-  const inv = () => qc.invalidateQueries({ queryKey: ['expenses'] })
+  const [daEliminare, setDaEliminare] = useState<Expense | null>(null)
+
+  const inv = () => {
+    qc.invalidateQueries({ queryKey: ['expenses'] })
+    qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+  }
   const createMut = useMutation({
     mutationFn: createExpense,
     onSuccess: () => { inv(); setShowCreate(false) },
   })
-  const deleteMut = useMutation({ mutationFn: deleteExpense, onSuccess: inv })
+  const deleteMut = useMutation({
+    mutationFn: deleteExpense,
+    onSuccess: () => { inv(); setDaEliminare(null) },
+  })
+  const chiediElimina = (e: Expense) => { deleteMut.reset(); setDaEliminare(e) }
 
   const expenses = data?.items ?? []
   const total = expenses.reduce((s, e) => s + e.amount, 0)
@@ -36,7 +47,7 @@ export default function ExpensesPage() {
       <PageHeader
         title="Spese"
         action={
-          <button onClick={() => setShowCreate(true)} className="btn-primary">
+          <button onClick={() => { createMut.reset(); setShowCreate(true) }} className="btn-primary">
             <Plus className="w-4 h-4" /> Nuova spesa
           </button>
         }
@@ -87,7 +98,7 @@ export default function ExpensesPage() {
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="tabular-nums text-foreground">€{e.amount.toFixed(2)}</span>
                     <button
-                      onClick={() => deleteMut.mutate(e.id)}
+                      onClick={() => chiediElimina(e)}
                       className="btn-icon !w-9 !h-9 hover:text-danger"
                       aria-label={`Elimina spesa ${e.description}`}
                     >
@@ -130,7 +141,7 @@ export default function ExpensesPage() {
                     <td className="num">€{e.amount.toFixed(2)}</td>
                     <td className="!py-1 text-right">
                       <button
-                        onClick={() => deleteMut.mutate(e.id)}
+                        onClick={() => chiediElimina(e)}
                         className="btn-icon !w-9 !h-9 hover:text-danger"
                         aria-label={`Elimina spesa ${e.description}`}
                       >
@@ -161,16 +172,33 @@ export default function ExpensesPage() {
           onClose={() => setShowCreate(false)}
           onSave={(d) => createMut.mutate(d)}
           loading={createMut.isPending}
+          error={createMut.isError ? testoErrore(createMut.error, 'Spesa non salvata. Riprova.') : null}
         />
+      )}
+      {daEliminare && (
+        <Conferma
+          titolo="Eliminare la spesa?"
+          azione="Elimina"
+          inCorso={deleteMut.isPending}
+          errore={deleteMut.isError ? testoErrore(deleteMut.error, 'Spesa non eliminata. Riprova.') : null}
+          onConferma={() => deleteMut.mutate(daEliminare.id)}
+          onClose={() => setDaEliminare(null)}
+        >
+          <p>
+            {daEliminare.description} · €{daEliminare.amount.toFixed(2)} · {format(parseISO(daEliminare.date), 'dd/MM/yyyy')}
+          </p>
+          <p className="text-muted-foreground">Non si può annullare.</p>
+        </Conferma>
       )}
     </div>
   )
 }
 
-function ExpenseFormModal({ onClose, onSave, loading }: {
+function ExpenseFormModal({ onClose, onSave, loading, error }: {
   onClose: () => void
   onSave: (d: Partial<Expense>) => void
   loading: boolean
+  error: string | null
 }) {
   const [form, setForm] = useState({
     description: '', amount: '', category: 'Forniture',
@@ -233,6 +261,11 @@ function ExpenseFormModal({ onClose, onSave, loading }: {
             {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
+        {error && (
+          <p role="alert" className="text-[13px] text-danger border-l-2 border-danger bg-danger/[0.08] px-3 py-2.5">
+            {error}
+          </p>
+        )}
       </form>
     </Sheet>
   )

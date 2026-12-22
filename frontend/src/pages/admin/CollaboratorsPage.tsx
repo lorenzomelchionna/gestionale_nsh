@@ -9,6 +9,8 @@ import {
 } from '@/services/api'
 import type { Collaborator, CollaboratorSchedule, Absence, AbsenceType, ExtraWorkDay } from '@/types'
 import Sheet from '@/components/ui/Sheet'
+import Conferma from '@/components/admin/Conferma'
+import { testoErrore } from '@/utils/errori'
 import { PageHeader } from '@/components/ui'
 import { Toggle } from './ServicesPage'
 import clsx from 'clsx'
@@ -408,8 +410,9 @@ function VacationsTab({ collaboratorId }: { collaboratorId: number }) {
 
   const deleteMut = useMutation({
     mutationFn: (id: number) => deleteAbsence(id),
-    onSuccess: inv,
+    onSuccess: () => { inv(); setDaEliminare(null) },
   })
+  const [daEliminare, setDaEliminare] = useState<Absence | null>(null)
 
   const formatDate = (d: string) => {
     const [y, m, day] = d.split('-')
@@ -442,15 +445,28 @@ function VacationsTab({ collaboratorId }: { collaboratorId: number }) {
               {a.notes && <span className="text-muted-foreground ml-1.5 italic">({a.notes})</span>}
             </div>
             <button
-              onClick={() => deleteMut.mutate(a.id)}
-              disabled={deleteMut.isPending}
+              onClick={() => { deleteMut.reset(); setDaEliminare(a) }}
               className="text-muted-foreground hover:text-danger ml-2"
+              aria-label="Elimina"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         ))}
       </div>
+
+      {daEliminare && (
+        <Conferma
+          titolo="Eliminare l'assenza?"
+          azione="Elimina"
+          inCorso={deleteMut.isPending}
+          errore={deleteMut.isError ? testoErrore(deleteMut.error, 'Non eliminato. Riprova.') : null}
+          onConferma={() => deleteMut.mutate(daEliminare.id)}
+          onClose={() => setDaEliminare(null)}
+        >
+          <p>{ABSENCE_TYPE_LABELS[daEliminare.type]} · {formatDate(daEliminare.start_date)} – {formatDate(daEliminare.end_date)}</p>
+        </Conferma>
+      )}
 
       {/* Form nuova assenza */}
       {showForm ? (
@@ -601,8 +617,9 @@ function ExtraDaysTab({ collaboratorId }: { collaboratorId: number }) {
 
   const deleteMut = useMutation({
     mutationFn: (id: number) => deleteExtraWorkDay(id),
-    onSuccess: inv,
+    onSuccess: () => { inv(); setDaEliminare(null) },
   })
+  const [daEliminare, setDaEliminare] = useState<ExtraWorkDay | null>(null)
 
   const formatDate = (d: string) => {
     const [y, m, day] = d.split('-')
@@ -628,15 +645,28 @@ function ExtraDaysTab({ collaboratorId }: { collaboratorId: number }) {
               {e.notes && <span className="text-muted-foreground ml-1.5 italic">({e.notes})</span>}
             </div>
             <button
-              onClick={() => deleteMut.mutate(e.id)}
-              disabled={deleteMut.isPending}
+              onClick={() => { deleteMut.reset(); setDaEliminare(e) }}
               className="text-muted-foreground hover:text-danger ml-2"
+              aria-label="Elimina"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
           </div>
         ))}
       </div>
+
+      {daEliminare && (
+        <Conferma
+          titolo="Eliminare il giorno straordinario?"
+          azione="Elimina"
+          inCorso={deleteMut.isPending}
+          errore={deleteMut.isError ? testoErrore(deleteMut.error, 'Non eliminato. Riprova.') : null}
+          onConferma={() => deleteMut.mutate(daEliminare.id)}
+          onClose={() => setDaEliminare(null)}
+        >
+          <p>{formatDate(daEliminare.date)} · {daEliminare.start_time.slice(0, 5)} – {daEliminare.end_time.slice(0, 5)}</p>
+        </Conferma>
+      )}
 
       {showForm ? (
         <div className="border border-border rounded p-2 space-y-2 mt-2">

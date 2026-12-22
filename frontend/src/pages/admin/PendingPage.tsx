@@ -2,26 +2,29 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { differenceInMinutes, format, parseISO } from 'date-fns'
 import { it } from 'date-fns/locale'
-import { Clock, CalendarDays, User, Check, X } from 'lucide-react'
+import { Clock, CalendarDays, User, Check, Scissors, X } from 'lucide-react'
 import {
   getPendingAppointments, confirmAppointment, rejectAppointment,
 } from '@/services/api'
 import type { Appointment } from '@/types'
 import AvvisoCliente from '@/components/admin/AvvisoCliente'
-import { PageHeader, EmptyState, SkeletonList } from '@/components/ui'
+import { testoErrore } from '@/utils/errori'
+import { aggiornaAppuntamenti } from '@/utils/aggiorna'
+import { PageHeader, EmptyState, Errore, NonCaricato, SkeletonList } from '@/components/ui'
 
 export default function PendingPage() {
   const qc = useQueryClient()
-  const inv = () => {
-    qc.invalidateQueries({ queryKey: ['appointments'] })
-    qc.invalidateQueries({ queryKey: ['pending-appointments'] })
-  }
+  // Restituita, così l'operazione resta «in corso» finché l'elenco non è
+  // aggiornato: la scheda sparisce, non torna cliccabile per un istante.
+  const inv = () => aggiornaAppuntamenti(qc)
 
-  const { data: appointments, isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['pending-appointments'],
     queryFn: getPendingAppointments,
     refetchInterval: 30_000,
   })
+
+  const { data: appointments, isLoading } = elenco
 
   const confirmMut = useMutation({ mutationFn: confirmAppointment, onSuccess: inv })
   const rejectMut = useMutation({
@@ -40,6 +43,8 @@ export default function PendingPage() {
 
       {isLoading ? (
         <SkeletonList rows={3} />
+      ) : !appointments ? (
+        <NonCaricato query={elenco} />
       ) : count === 0 ? (
         <div className="card">
           <EmptyState
@@ -50,13 +55,22 @@ export default function PendingPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          {appointments!.map(appt => (
+          {appointments.map(appt => (
             <PendingCard
               key={appt.id}
               appointment={appt}
               busy={confirmMut.isPending || rejectMut.isPending}
-              onConfirm={() => confirmMut.mutate(appt.id)}
-              onReject={(reason) => rejectMut.mutate({ id: appt.id, reason })}
+              errore={
+                // `variables`: le due operazioni sono di tutta la pagina, e
+                // l'errore va scritto sulla richiesta a cui si riferisce.
+                confirmMut.isError && confirmMut.variables === appt.id
+                  ? testoErrore(confirmMut.error, 'Non confermata. Riprova.')
+                  : rejectMut.isError && rejectMut.variables.id === appt.id
+                    ? testoErrore(rejectMut.error, 'Non rifiutata. Riprova.')
+                    : null
+              }
+              onConfirm={() => { rejectMut.reset(); confirmMut.mutate(appt.id) }}
+              onReject={(reason) => { confirmMut.reset(); rejectMut.mutate({ id: appt.id, reason }) }}
             />
           ))}
         </div>
@@ -65,9 +79,10 @@ export default function PendingPage() {
   )
 }
 
-function PendingCard({ appointment: a, busy, onConfirm, onReject }: {
+function PendingCard({ appointment: a, busy, errore, onConfirm, onReject }: {
   appointment: Appointment
   busy: boolean
+  errore: string | null
   onConfirm: () => void
   onReject: (reason?: string) => void
 }) {
@@ -118,6 +133,10 @@ function PendingCard({ appointment: a, busy, onConfirm, onReject }: {
             <User className="w-3.5 h-3.5 shrink-0" />
             {a.collaborator_name}
           </p>
+          <p className="text-[13px] text-foreground flex items-start gap-1.5">
+            <Scissors className="w-3.5 h-3.5 mt-0.5 shrink-0 text-muted-foreground" />
+            {a.service_names?.length ? a.service_names.join(' + ') : 'Servizi non indicati'}
+          </p>
           {a.notes && (
             <p className="text-xs text-muted-foreground italic border-l-2 border-border pl-2 mt-2">
               {a.notes}
@@ -128,6 +147,8 @@ function PendingCard({ appointment: a, busy, onConfirm, onReject }: {
           €{(a.total_price ?? 0).toFixed(2)}
         </span>
       </div>
+
+      {errore && <div className="mt-3"><Errore>{errore}</Errore></div>}
 
       {/* Actions go full-width side by side on phones — both stay thumb-sized. */}
       {!showReject && (
@@ -164,14 +185,15 @@ function PendingCard({ appointment: a, busy, onConfirm, onReject }: {
           <AvvisoCliente appuntamento={a} />
           <div className="flex gap-2">
             <button
-              onClick={() => { onReject(reason || undefined); setShowReject(false) }}
+              onClick={() => onReject(reason || undefined)}
               disabled={busy}
               className="btn-danger btn-sm flex-1"
             >
-              Conferma rifiuto
+              {busy ? 'Un attimo…' : 'Conferma rifiuto'}
             </button>
             <button
               onClick={() => { setShowReject(false); setReason('') }}
+              disabled={busy}
               className="btn-secondary btn-sm flex-1"
             >
               Annulla

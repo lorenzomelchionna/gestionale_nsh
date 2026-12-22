@@ -7,7 +7,8 @@ import {
   getWaitlist, notifyWaitlistEntry, fulfilWaitlistEntry, deleteWaitlistEntry,
 } from '@/services/api'
 import type { WaitlistEntryWithNames, WaitlistStatus } from '@/types'
-import { PageHeader, EmptyState, SkeletonList, Segmented } from '@/components/ui'
+import { testoErrore } from '@/utils/errori'
+import { PageHeader, EmptyState, Errore, NonCaricato, SkeletonList, Segmented } from '@/components/ui'
 
 const STATUS_LABEL: Record<WaitlistStatus, string> = {
   waiting: 'In attesa',
@@ -42,15 +43,25 @@ export default function WaitlistPage() {
 
   const [statusFilter, setStatusFilter] = useState<Filter>('all')
 
-  const { data: entries = [], isLoading } = useQuery({
+  const elenco = useQuery({
     queryKey: ['waitlist', statusFilter],
     queryFn: () => getWaitlist(statusFilter === 'all' ? undefined : statusFilter),
     refetchInterval: 30_000,
   })
 
+  const { data: entries = [], isLoading } = elenco
+
   const notifyMut = useMutation({ mutationFn: notifyWaitlistEntry, onSuccess: inv })
   const fulfilMut = useMutation({ mutationFn: fulfilWaitlistEntry, onSuccess: inv })
   const deleteMut = useMutation({ mutationFn: deleteWaitlistEntry, onSuccess: inv })
+
+  const operazioni = [notifyMut, fulfilMut, deleteMut]
+  const fallita = operazioni.find(m => m.isError)
+  // Un'operazione nuova toglie l'errore di quella di prima.
+  const lancia = (m: typeof notifyMut | typeof fulfilMut | typeof deleteMut, id: number, fatto?: () => void) => {
+    operazioni.forEach(x => x.reset())
+    m.mutate(id, { onSuccess: fatto })
+  }
 
   const waitingCount = entries.filter(e => e.status === 'waiting').length
 
@@ -65,7 +76,9 @@ export default function WaitlistPage() {
 
       <Segmented options={FILTERS} value={statusFilter} onChange={setStatusFilter} />
 
-      {entries.length === 0 ? (
+      {!elenco.data ? (
+        <NonCaricato query={elenco} />
+      ) : entries.length === 0 ? (
         <div className="panel">
           <EmptyState
             icon={Clock}
@@ -79,10 +92,12 @@ export default function WaitlistPage() {
             <WaitlistRow
               key={entry.id}
               entry={entry}
-              onNotify={() => notifyMut.mutate(entry.id)}
-              onFulfil={() => fulfilMut.mutate(entry.id)}
-              onDelete={() => deleteMut.mutate(entry.id)}
-              isLoading={notifyMut.isPending || fulfilMut.isPending || deleteMut.isPending}
+              onNotify={() => lancia(notifyMut, entry.id)}
+              onFulfil={() => lancia(fulfilMut, entry.id)}
+              onDelete={fatto => lancia(deleteMut, entry.id, fatto)}
+              isLoading={operazioni.some(m => m.isPending)}
+              errore={fallita?.variables === entry.id
+                ? testoErrore(fallita.error, 'Operazione non riuscita. Riprova.') : null}
             />
           ))}
         </div>
@@ -108,12 +123,14 @@ function WaitlistRow({
   onFulfil,
   onDelete,
   isLoading,
+  errore,
 }: {
   entry: WaitlistEntryWithNames
   onNotify: () => void
   onFulfil: () => void
-  onDelete: () => void
+  onDelete: (fatto: () => void) => void
   isLoading: boolean
+  errore: string | null
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -163,6 +180,7 @@ function WaitlistRow({
           </div>
 
           {e.notes && <p className="note">{e.notes}</p>}
+          {errore && <Errore>{errore}</Errore>}
         </div>
 
         {/* Actions sit in their own column behind a rule, the way the design
@@ -171,7 +189,7 @@ function WaitlistRow({
           {confirmDelete ? (
             <>
               <button
-                onClick={() => { onDelete(); setConfirmDelete(false) }}
+                onClick={() => onDelete(() => setConfirmDelete(false))}
                 disabled={isLoading}
                 className="btn-danger btn-sm flex-1 lg:flex-none"
               >

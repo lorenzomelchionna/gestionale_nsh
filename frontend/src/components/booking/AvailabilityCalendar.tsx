@@ -8,6 +8,9 @@ import { Loader2 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { publicGetAvailabilityCalendar } from '@/services/publicApi'
+import { NonCaricato } from '@/components/ui'
+import { TELEFONO } from '@/config/business'
+import { statoErrore } from '@/utils/errori'
 
 const WEEKDAYS = ['L', 'M', 'M', 'G', 'V', 'S', 'D']
 
@@ -41,7 +44,7 @@ export default function AvailabilityCalendar({
   const gridStart = startOfWeek(startOfMonth(month), { weekStartsOn: 1 })
   const gridEnd = endOfWeek(endOfMonth(month), { weekStartsOn: 1 })
 
-  const { data, isLoading } = useQuery({
+  const giorniQ = useQuery({
     queryKey: [
       'availability-calendar', serviceIds, collaboratorId,
       format(gridStart, 'yyyy-MM-dd'), format(gridEnd, 'yyyy-MM-dd'), sostituisce ?? null,
@@ -55,6 +58,8 @@ export default function AvailabilityCalendar({
     }),
   })
 
+  const { data, isLoading } = giorniQ
+
   const slotsByDay = useMemo(() => {
     const map = new Map<string, number>()
     for (const d of data ?? []) map.set(d.date, d.slots)
@@ -65,6 +70,21 @@ export default function AvailabilityCalendar({
     () => eachDayOfInterval({ start: gridStart, end: gridEnd }),
     [gridStart, gridEnd]
   )
+
+  // Il salone le ha spente dalle Impostazioni: riprovare non serve.
+  if (!data && statoErrore(giorniQ.error) === 403) {
+    return (
+      <div className="panel py-10 px-6 text-center" role="alert">
+        <p className="font-heading text-xl text-foreground">Prenotazioni online sospese</p>
+        <p className="note mt-1.5">
+          In questo momento si prenota solo per telefono:{' '}
+          <a href={`tel:${TELEFONO.tel}`} className="text-primary-dark underline tabular-nums whitespace-nowrap">
+            {TELEFONO.visibile}
+          </a>
+        </p>
+      </div>
+    )
+  }
 
   const atFirstMonth = isSameMonth(month, today)
 
@@ -163,6 +183,12 @@ export default function AvailabilityCalendar({
         <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground py-3">
           <Loader2 className="w-3.5 h-3.5 animate-spin" /> Controllo le disponibilità…
         </p>
+      )}
+      {/* Senza questo, un mese non caricato è uguale a un mese pieno. */}
+      {!isLoading && !data && (
+        <div className="px-4 py-3 border-t border-rule-soft">
+          <NonCaricato compatto query={giorniQ} titolo="Non siamo riusciti a controllare i giorni liberi" />
+        </div>
       )}
       {!isLoading && data && !data.some(d => d.slots > 0) && (
         <p className="ledger-foot text-center">

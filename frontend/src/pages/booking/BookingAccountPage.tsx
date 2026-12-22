@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { NonCaricato } from '@/components/ui'
 import { format, parseISO } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { useState } from 'react'
@@ -38,20 +39,23 @@ export default function BookingAccountPage() {
   // in-render redirect also broke the rules-of-hooks order below it.
   const qc = useQueryClient()
 
-  const { data: appointments, isLoading } = useQuery({
+  const appuntamentiQ = useQuery({
     queryKey: ['my-appointments'],
     queryFn: getMyAppointments,
   })
+
+  const { data: appointments, isLoading } = appuntamentiQ
 
   const inv = () => qc.invalidateQueries({ queryKey: ['my-appointments'] })
   const cancelMut = useMutation({ mutationFn: cancelMyAppointment, onSuccess: inv })
   const acceptMut = useMutation({ mutationFn: acceptAlternative, onSuccess: inv })
   const rejectMut = useMutation({ mutationFn: rejectAlternative, onSuccess: inv })
 
-  const { data: waitlist = [] } = useQuery({
+  const attesaQ = useQuery({
     queryKey: ['my-waitlist'],
     queryFn: getMyWaitlist,
   })
+  const { data: waitlist = [] } = attesaQ
   const invWaitlist = () => qc.invalidateQueries({ queryKey: ['my-waitlist'] })
   const leaveMut = useMutation({ mutationFn: leaveWaitlist, onSuccess: invWaitlist })
 
@@ -133,6 +137,8 @@ export default function BookingAccountPage() {
         <span className="kicker">Prossimi</span>
         {isLoading ? (
           <p className="note">Caricamento…</p>
+        ) : !appointments ? (
+          <NonCaricato query={appuntamentiQ} />
         ) : upcoming.filter(a => a.status !== 'rescheduled').length === 0 ? (
           <p className="note">Nessun appuntamento in programma.</p>
         ) : (
@@ -159,6 +165,9 @@ export default function BookingAccountPage() {
         )}
       </section>
 
+      {!attesaQ.data && !attesaQ.isLoading && appointments && (
+        <NonCaricato compatto query={attesaQ} titolo="Lista d'attesa non caricata" />
+      )}
       {activeWaitlist.length > 0 && (
         <section className="flex flex-col gap-3">
           <span className="kicker">Lista d'attesa</span>

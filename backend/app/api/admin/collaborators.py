@@ -248,6 +248,13 @@ async def update_services(
     if not collab:
         raise HTTPException(status_code=404, detail="Collaboratore non trovato")
 
+    service_ids = list(dict.fromkeys(service_ids))
+    esistono = set((await db.execute(select(Service.id).where(Service.id.in_(service_ids)))).scalars())
+    if len(esistono) != len(service_ids):
+        raise HTTPException(
+            status_code=400, detail="Uno dei servizi non esiste più. Ricarica la pagina e riprova.",
+        )
+
     # Replace many-to-many
     await db.execute(
         CollaboratorService.__table__.delete().where(

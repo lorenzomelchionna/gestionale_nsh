@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import date as Data, datetime
 from math import isfinite
 from typing import Optional
 from pydantic import BaseModel, field_validator
@@ -8,7 +8,7 @@ class ExpenseCreate(BaseModel):
     description: str
     amount: float
     category: str
-    date: date
+    date: Data
     notes: Optional[str] = None
 
     @field_validator("amount")
@@ -23,7 +23,9 @@ class ExpenseUpdate(ExpenseCreate):
     description: Optional[str] = None
     amount: Optional[float] = None
     category: Optional[str] = None
-    date: Optional[date] = None
+    # Il tipo ha un altro nome di proposito: con `date: Optional[date] = None`
+    # Python legge il secondo `date` dopo il primo, cioè None.
+    date: Optional[Data] = None
 
 
 class ExpenseOut(BaseModel):
@@ -33,6 +35,6 @@ class ExpenseOut(BaseModel):
     description: str
     amount: float
     category: str
-    date: date
+    date: Data
     notes: Optional[str] = None
     created_at: datetime

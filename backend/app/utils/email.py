@@ -392,6 +392,12 @@ async def send_client_cancellation_staff_email(to_email: str, appointment, tipo:
     elif tipo == "richiesta":
         titolo = "ha ritirato una richiesta di prenotazione non ancora confermata"
         coda = "Non serve più rispondere: l'orario è di nuovo libero."
+    elif tipo == "proposta":
+        titolo = "ha accettato il nuovo orario proposto"
+        coda = "L'appuntamento è confermato."
+    elif tipo == "proposta_rifiutata":
+        titolo = "non ha accettato il nuovo orario proposto"
+        coda = "L'appuntamento è annullato."
     else:
         titolo = "ha annullato un appuntamento confermato"
         coda = "L'orario è di nuovo libero in agenda."
@@ -399,7 +405,8 @@ async def send_client_cancellation_staff_email(to_email: str, appointment, tipo:
     telefono = (
         f"<li>Telefono: <strong>{esc(client.phone)}</strong></li>" if client and client.phone else ""
     )
-    subject = f"Annullato dalla cliente – {ora_salone(appointment.start_time).strftime('%d/%m/%Y %H:%M')} – {nome}"
+    esito = "Orario accettato" if tipo == "proposta" else "Annullato"
+    subject = f"{esito} dalla cliente – {ora_salone(appointment.start_time).strftime('%d/%m/%Y %H:%M')} – {nome}"
     body = f"""
     <h2>New Style Hair</h2>
     <p><strong>{esc(nome)}</strong> {titolo} dal portale.</p>
@@ -490,6 +497,20 @@ async def send_cancelled_email(appointment, quando) -> None:
     {_motivo(appointment)}
     {_per_prenotare()}
     <p>Se l'avevi salvato nel calendario, cancellalo.</p>
+    """)
+
+
+async def send_proposal_email(appointment) -> None:
+    """Il salone propone un altro orario: decide lei, dal portale."""
+    client = appointment.client
+    url = f"{settings.FRONTEND_URL.rstrip('/')}/booking/account"
+    await send_email(client.email, "Ti proponiamo un altro orario – New Style Hair", f"""
+    <h2>New Style Hair</h2>
+    <p>Ciao {esc(client.first_name)},</p>
+    <p>Per l'appuntamento del {esc(_come_si_dice(appointment.start_time))} ti proponiamo un altro
+       orario: <strong>{esc(_come_si_dice(appointment.alternative_time))}</strong>.</p>
+    <p>Accettalo o rifiutalo dalla <a href="{esc(url)}">tua pagina</a>, oppure chiama il salone.
+       Finché non rispondi il posto non è confermato.</p>
     """)
 
 

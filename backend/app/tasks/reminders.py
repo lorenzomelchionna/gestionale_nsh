@@ -276,7 +276,7 @@ ATTESA_SPOSTAMENTO = 3 * 60
 
 @celery_app.task(name="app.tasks.reminders.avvisa_cliente", **RITENTATO)
 def avvisa_cliente(self, appointment_id: int, tipo: str):
-    """`tipo`: «rifiuto», «annullamento» o «spostamento»."""
+    """`tipo`: «rifiuto», «annullamento», «spostamento» o «proposta»."""
     try:
         _run_async(_async_avvisa_cliente(appointment_id, tipo))
     except Exception as e:
@@ -305,6 +305,9 @@ async def _async_avvisa_cliente(appointment_id: int, tipo: str) -> bool:
                     return False  # già detto, da uno spostamento successivo
                 if appt.status != AppointmentStatus.confirmed:
                     return False  # annullato nel frattempo: lo dice l'altro avviso
+            elif tipo == "proposta":
+                if appt.status != AppointmentStatus.rescheduled or appt.alternative_time is None:
+                    return False  # le ha già risposto, o il salone ci ha ripensato
             elif appt.status not in (AppointmentStatus.cancelled, AppointmentStatus.rejected):
                 return False  # rimesso in agenda prima che l'avviso partisse
             resta = None
@@ -392,9 +395,9 @@ async def _async_controlla_ricevute(ricevute: dict[str, int], inviate_il: dateti
         await task_engine.dispose()
 
 
-def _avviso_staff(compito, tipo: str, invia, *argomenti, solo_a) -> None:
+def _avviso_staff(compito, tipo: str | None, invia, *argomenti, solo_a) -> None:
     """Notifica ai telefoni (una volta) ed email, ritentata a chi manca."""
-    if not compito.request.retries:
+    if tipo and not compito.request.retries:
         _accoda_avviso(tipo, argomenti[0])
     try:
         _run_async(invia(*argomenti, solo_a))
@@ -481,8 +484,13 @@ async def _async_notify_change_request(appointment_id: int, solo_a: list[str] | 
 def notify_client_cancellation(
     self, appointment_id: int, tipo: str = "confermato", solo_a: list[str] | None = None,
 ):
-    """Avvisa lo staff che la cliente ha annullato o ritirato dal portale."""
-    _avviso_staff(self, "annullamento", _async_notify_client_cancellation, appointment_id, tipo, solo_a=solo_a)
+    """Avvisa lo staff che la cliente ha annullato o ritirato dal portale, o ha
+    risposto a un orario proposto. Accettarlo non è un annullamento: niente
+    notifica ai telefoni, che direbbe quello."""
+    _avviso_staff(
+        self, None if tipo == "proposta" else "annullamento",
+        _async_notify_client_cancellation, appointment_id, tipo, solo_a=solo_a,
+    )
 
 
 async def _async_notify_client_cancellation(

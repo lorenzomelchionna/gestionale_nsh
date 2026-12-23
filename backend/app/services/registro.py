@@ -47,6 +47,7 @@ TIPI: dict[str, str] = {
     "rifiuto": "Richiesta non accettata",
     "annullamento": "Appuntamento annullato dal salone",
     "spostamento": "Appuntamento spostato",
+    "proposta": "Altro orario proposto",
     "compleanno": "Auguri di compleanno",
     "messaggio_manuale": "Messaggio dalla pagina Messaggi",
     "risposta_chat": "Risposta in chat",
@@ -66,7 +67,7 @@ TIPI: dict[str, str] = {
 #: permessi, non di quelli vietati: un tipo nuovo parte senza testo finché
 #: qualcuno non decide che è sicuro.
 TIPI_CON_TESTO = frozenset({
-    "conferma", "promemoria", "rifiuto", "annullamento", "spostamento",
+    "conferma", "promemoria", "rifiuto", "annullamento", "spostamento", "proposta",
     "compleanno", "messaggio_manuale", "risposta_chat",
     "avviso_nuova_prenotazione", "avviso_modifica", "avviso_annullamento",
 })

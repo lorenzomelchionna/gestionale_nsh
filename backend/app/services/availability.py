@@ -4,7 +4,7 @@ Slot availability logic.
 A "slot" = MINUTI_SLOT (30 min) block of time.
 A service with duration_slots=2 occupies 2 consecutive slots = 60 min.
 
-**Due unità di misura, e non vanno mischiate.** Dentro questa funzione si
+**Due unità di misura, e non vanno mischiate.** Dentro `slot_liberi` si
 ragiona in *minuti dalla mezzanotte del salone*: è la scala su cui stanno gli
 orari di lavoro, i permessi e i giorni straordinari, che a database sono
 colonne `Time` senza fuso, cioè ore di orologio. Gli appuntamenti invece sono
@@ -24,17 +24,18 @@ teneva prenotabile un permesso.
 riga degli slot) **vanno cambiate insieme**: correggerne una sola sposta la
 griglia sotto i piedi dell'altra e apre doppie prenotazioni.
 """
+from dataclasses import dataclass
 from datetime import datetime, date, time, timedelta, timezone
 from typing import List, Optional, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select, and_
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 from app.models.collaborator import Collaborator, CollaboratorSchedule
 from app.models.absence import Absence
 from app.models.extra_day import CollaboratorExtraDay
 from app.models.appointment import Appointment, AppointmentService, AppointmentStatus
 from app.models.booking_config import BookingConfig
-from app.utils.tempo import istante, minuti_salone
+from app.utils.tempo import istante, minuti_salone, ora_salone
 
 #: Fin dove prenotano le clienti, qualunque cosa dicano gli orari.
 #:
@@ -183,16 +184,93 @@ async def blocca_agenda(db: AsyncSession, collaborator_id: int, giorno: date) ->
     await db.execute(select(func.pg_advisory_xact_lock(collaborator_id, giorno.toordinal())))
 
 
-async def get_available_slots(
-    db: AsyncSession,
-    collaborator_id: int,
+@dataclass
+class Agenda:
+    """Tutto ciò che serve per calcolare gli orari liberi di un collaboratore
+    fra due giorni, letto dal database una volta sola: il calendario del portale
+    ne chiede due mesi insieme, e giorno per giorno erano trecento query."""
+
+    cfg: Optional[BookingConfig]
+    straordinari: Sequence[CollaboratorExtraDay]
+    turni: Sequence[CollaboratorSchedule]
+    assenze: Sequence[Absence]
+    appuntamenti: Sequence[Appointment]
+
+
+async def carica_agenda(
+    db: AsyncSession, collaborator_id: int, dal: date, al: date,
+    exclude_appointment_id: Optional[int] = None,
+) -> Agenda:
+    cfg = (await db.execute(select(BookingConfig).limit(1))).scalar_one_or_none()
+    straordinari = (await db.execute(
+        select(CollaboratorExtraDay)
+        .where(
+            CollaboratorExtraDay.collaborator_id == collaborator_id,
+            CollaboratorExtraDay.date.between(dal, al),
+        )
+        .order_by(CollaboratorExtraDay.start_time)
+    )).scalars().all()
+    turni = (await db.execute(
+        select(CollaboratorSchedule)
+        .where(
+            CollaboratorSchedule.collaborator_id == collaborator_id,
+            CollaboratorSchedule.is_working == True,  # noqa: E712
+        )
+        .order_by(CollaboratorSchedule.start_time)
+    )).scalars().all()
+    # `scalars().all()` e non `scalar_one_or_none()`, qui e sopra: più righe
+    # sulla stessa data sono la norma (turno spezzato, un permesso dentro le
+    # ferie), non un errore.
+    assenze = (await db.execute(
+        select(Absence).where(
+            Absence.collaborator_id == collaborator_id,
+            Absence.start_date <= al,
+            Absence.end_date >= dal,
+        )
+    )).scalars().all()
+    # I servizi servono per sapere quali slot impegnano davvero il
+    # collaboratore e quali sono posa. La giornata è quella del salone, non
+    # quella UTC: con i confini UTC un appuntamento di prima mattina finirebbe
+    # nel giorno sbagliato, quindi non occuperebbe il suo slot.
+    appuntamenti = (await db.execute(
+        select(Appointment)
+        .options(
+            selectinload(Appointment.appointment_services)
+            .selectinload(AppointmentService.service)
+        )
+        .where(
+            Appointment.collaborator_id == collaborator_id,
+            Appointment.start_time >= istante(dal, time.min),
+            # `<` e non `<=`: la mezzanotte del giorno dopo gli appartiene già.
+            Appointment.start_time < istante(al + timedelta(days=1), time.min),
+            Appointment.status.in_(OCCUPANO),
+            Appointment.id != exclude_appointment_id if exclude_appointment_id else True,
+        )
+    )).scalars().all()
+    return Agenda(cfg, straordinari, turni, assenze, appuntamenti)
+
+
+def _fasce_di_lavoro(agenda: Agenda, giorno: date) -> List[tuple[time, time]]:
+    """Le fasce del giorno, tenute separate.
+
+    Più righe sono il turno spezzato: unire 09–13 e 15–19 in 09–19 aprirebbe
+    alle prenotazioni due ore in cui non c'è nessuno. Uno straordinario
+    sostituisce il turno di quel giorno della settimana.
+    """
+    righe = [e for e in agenda.straordinari if e.date == giorno] or [
+        t for t in agenda.turni if t.day_of_week == giorno.weekday()
+    ]
+    return [(r.start_time, r.end_time) for r in righe if r.start_time and r.end_time]
+
+
+def slot_liberi(
+    agenda: Agenda,
     target_date: date,
     duration_slots: int,
-    exclude_appointment_id: Optional[int] = None,
     busy_offsets: Optional[Sequence[int]] = None,
     chiusura: Optional[time] = None,
 ) -> List[datetime]:
-    """Gli orari di inizio disponibili per una data e una durata.
+    """Gli orari di inizio disponibili in un giorno compreso nell'agenda letta.
 
     `duration_slots` è la durata totale (quanto dura per la cliente).
     `busy_offsets` dice quali di quegli slot impegnano il collaboratore: se
@@ -201,88 +279,14 @@ async def get_available_slots(
     quando l'orario di lavoro va oltre: è `CHIUSURA_PORTALE` per il portale,
     niente per il gestionale.
     """
-
-    # 1. Load booking config
-    cfg_result = await db.execute(select(BookingConfig).limit(1))
-    cfg = cfg_result.scalar_one_or_none()
     # Salone chiuso quel giorno: vale per tutti i collaboratori e per ogni
     # strada che passa di qui — calendario del portale, elenco degli orari,
     # controllo della prenotazione, suggerimenti del gestionale.
-    if salone_chiuso(cfg, target_date):
+    if salone_chiuso(agenda.cfg, target_date):
         return []
-    slot_minutes = MINUTI_SLOT
-    min_advance_hours = cfg.min_advance_hours if cfg else 2
-
-    # 2. Le fasce di lavoro del giorno.
-    #
-    #    Erano due `scalar_one_or_none()`, ed erano gli ultimi due della
-    #    stessa famiglia già chiusa sulle assenze: nessuna delle due tabelle
-    #    ha un vincolo di unicità e `POST /api/admin/extra-days` non controlla
-    #    niente, quindi due righe sulla stessa data si creano con due click.
-    #    Da quel momento il calcolo **sollevava** per quel collaboratore in
-    #    quel giorno, invece di rispondere: l'agenda smetteva di funzionare
-    #    per un doppio click.
-    #
-    #    Più righe però non sono un errore da tollerare: sono il turno
-    #    spezzato, che in un salone è la norma — mattina, pausa pranzo,
-    #    pomeriggio. Quindi si tengono tutte come fasce separate invece di
-    #    fonderle in una sola: unire 09–13 e 15–19 in 09–19 aprirebbe alle
-    #    prenotazioni due ore in cui non c'è nessuno.
-    extra_result = await db.execute(
-        select(CollaboratorExtraDay)
-        .where(
-            and_(
-                CollaboratorExtraDay.collaborator_id == collaborator_id,
-                CollaboratorExtraDay.date == target_date,
-            )
-        )
-        .order_by(CollaboratorExtraDay.start_time)
-    )
-    extra_days = extra_result.scalars().all()
-
-    if extra_days:
-        finestre = [
-            (e.start_time, e.end_time)
-            for e in extra_days
-            if e.start_time and e.end_time
-        ]
-    else:
-        # Load collaborator schedule for that weekday (Mon=0)
-        weekday = target_date.weekday()
-        sched_result = await db.execute(
-            select(CollaboratorSchedule)
-            .where(
-                and_(
-                    CollaboratorSchedule.collaborator_id == collaborator_id,
-                    CollaboratorSchedule.day_of_week == weekday,
-                    CollaboratorSchedule.is_working == True,
-                )
-            )
-            .order_by(CollaboratorSchedule.start_time)
-        )
-        finestre = [
-            (s.start_time, s.end_time)
-            for s in sched_result.scalars().all()
-            if s.start_time and s.end_time
-        ]
-
+    finestre = _fasce_di_lavoro(agenda, target_date)
     if not finestre:
         return []  # Not working that day
-
-    # 3. Assenze. `scalars().all()` e non `scalar_one_or_none()`: con i permessi
-    #    a ore più assenze possono coprire lo stesso giorno (una mattina di
-    #    permesso dentro una settimana di ferie), e la vecchia forma avrebbe
-    #    sollevato invece di rispondere.
-    absence_result = await db.execute(
-        select(Absence).where(
-            and_(
-                Absence.collaborator_id == collaborator_id,
-                Absence.start_date <= target_date,
-                Absence.end_date >= target_date,
-            )
-        )
-    )
-    absences = absence_result.scalars().all()
 
     # Un unico elenco di tratti occupati `[da, a)`, alimentato sia dai permessi
     # a ore sia dagli appuntamenti: per chi cerca uno slot libero le due cose
@@ -294,7 +298,9 @@ async def get_available_slots(
     # nessuno slot e il portale vendeva quell'ora un'altra volta. Bastava
     # «Termina prima», o un appuntamento trascinato in coda a un altro.
     occupati: List[tuple[int, int]] = []
-    for ab in absences:
+    for ab in agenda.assenze:
+        if not ab.start_date <= target_date <= ab.end_date:
+            continue
         if ab.start_time is None or ab.end_time is None:
             return []  # Giornata intera: non resta niente da calcolare.
         occupati.append((
@@ -302,34 +308,9 @@ async def get_available_slots(
             ab.end_time.hour * 60 + ab.end_time.minute,
         ))
 
-    # 4. Appuntamenti del giorno. I servizi servono per sapere quali slot
-    #    impegnano davvero il collaboratore e quali sono posa.
-    # La giornata del salone, non quella UTC: sono sfalsate di una o due ore, e
-    # con i confini UTC un appuntamento di prima mattina finirebbe nel giorno
-    # sbagliato — quindi non occuperebbe il suo slot.
-    day_start = istante(target_date, time.min)
-    day_end = istante(target_date + timedelta(days=1), time.min)
-    appt_result = await db.execute(
-        select(Appointment)
-        .options(
-            selectinload(Appointment.appointment_services)
-            .selectinload(AppointmentService.service)
-        )
-        .where(
-            and_(
-                Appointment.collaborator_id == collaborator_id,
-                Appointment.start_time >= day_start,
-                # `<` e non `<=`: `day_end` è la mezzanotte del giorno dopo,
-                # che appartiene già a quel giorno.
-                Appointment.start_time < day_end,
-                Appointment.status.in_(OCCUPANO),
-                Appointment.id != exclude_appointment_id if exclude_appointment_id else True,
-            )
-        )
-    )
-    booked = appt_result.scalars().all()
-
-    for a in booked:
+    for a in agenda.appuntamenti:
+        if ora_salone(a.start_time).date() != target_date:
+            continue
         servizi = [s.service for s in a.appointment_services if s.service is not None]
         # `minuti_salone` e non `.hour`: `start_time` è un istante in UTC, e
         # leggerne l'ora così com'è lo collocherebbe una o due ore prima nella
@@ -338,9 +319,9 @@ async def get_available_slots(
             inizio = minuti_salone(da)
             occupati.append((inizio, inizio + int((al - da).total_seconds() // 60)))
 
-    # 5. Generate all possible start slots within working hours
+    slot_minutes = MINUTI_SLOT
     now_utc = datetime.now(timezone.utc)
-    min_advance_minutes = min_advance_hours * 60
+    min_advance_minutes = (agenda.cfg.min_advance_hours if agenda.cfg else 2) * 60
 
     # Quali slot del nuovo appuntamento impegnano il collaboratore. Di default
     # tutti; con una posa, solo quelli di lavoro — così un altro appuntamento
@@ -377,3 +358,19 @@ async def get_available_slots(
     # Fasce sovrapposte (due righe che si accavallano) produrrebbero lo stesso
     # orario due volte, e chi legge l'elenco lo vedrebbe doppio.
     return sorted(set(available))
+
+
+async def get_available_slots(
+    db: AsyncSession,
+    collaborator_id: int,
+    target_date: date,
+    duration_slots: int,
+    exclude_appointment_id: Optional[int] = None,
+    busy_offsets: Optional[Sequence[int]] = None,
+    chiusura: Optional[time] = None,
+) -> List[datetime]:
+    """Gli orari liberi di un giorno solo: vedi `slot_liberi`."""
+    agenda = await carica_agenda(
+        db, collaborator_id, target_date, target_date, exclude_appointment_id
+    )
+    return slot_liberi(agenda, target_date, duration_slots, busy_offsets, chiusura)

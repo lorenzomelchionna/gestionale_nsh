@@ -22,11 +22,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.appointment import Appointment, AppointmentStatus
 from app.models.booking_config import BookingConfig
+
+#: Il motivo di una modifica rimasta aperta quando la visita si fa lo stesso.
+VISITA_FATTA = "La visita è stata fatta: la modifica non serve più."
 
 #: Dopo quanto si chiude da sola una richiesta rimasta senza risposta.
 GIORNI_SCADENZA = 7
@@ -70,13 +73,37 @@ async def richieste_aperte(db: AsyncSession, originale_id: int) -> list[Appointm
     )).scalars())
 
 
-async def annulla_richieste_aperte(db: AsyncSession, originale: Appointment) -> list[Appointment]:
+async def blocca(db: AsyncSession, appointment_id: int) -> None:
+    """Blocca l'appuntamento, e quello che sostituirebbe, fino al commit.
+
+    Chi cambia lo stato deve prenderlo prima di leggerlo: «annulla» e
+    «conferma» insieme vedevano entrambe una richiesta in attesa e vinceva
+    l'ultima a scrivere. In ordine di id, che mette sempre l'originale prima
+    della sua modifica: due richieste che partono dai due capi non si
+    aspettano a vicenda.
+    """
+    originale = (
+        select(Appointment.replaces_appointment_id)
+        .where(Appointment.id == appointment_id).scalar_subquery()
+    )
+    await db.execute(
+        select(Appointment.id)
+        .where(or_(Appointment.id == appointment_id, Appointment.id == originale))
+        .order_by(Appointment.id)
+        .with_for_update()
+    )
+
+
+async def annulla_richieste_aperte(
+    db: AsyncSession, originale: Appointment,
+    motivo: str = "L'appuntamento da modificare è stato annullato.",
+) -> list[Appointment]:
     """Chiude le modifiche ancora in attesa di un appuntamento che finisce."""
     chiuse = await richieste_aperte(db, originale.id)
     for r in chiuse:
         r.status = AppointmentStatus.cancelled
         r.alternative_time = None
-        r.rejection_reason = "L'appuntamento da modificare è stato annullato."
+        r.rejection_reason = motivo
     return chiuse
 
 

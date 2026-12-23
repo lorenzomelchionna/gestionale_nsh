@@ -283,17 +283,17 @@ class TestIlSaloneDecide:
         stato = (await db.execute(select(Appointment.status).where(Appointment.id == nuova))).scalar_one()
         assert stato == AppointmentStatus.cancelled
 
-    @pytest.mark.parametrize("come", ["reject", "delete"])
-    async def test_l_originale_rifiutato_o_eliminato_chiude_la_modifica(
+    @pytest.mark.parametrize("come", ["reject", "complete", "checkout"])
+    async def test_l_originale_finito_chiude_la_modifica(
         self, client, db, client_tokens, admin_tokens, confermato, collaborator, service, avvisi, come,
     ):
+        """Anche la visita fatta: la modifica restava «in attesa» e teneva
+        occupato l'orario chiesto."""
         nuova = await self._chiedi(client, client_tokens, confermato, collaborator, service)
-        if come == "reject":
-            r = await client.post(f"/api/admin/appointments/{confermato.id}/reject",
-                                  headers=auth(admin_tokens), json={"reason": "x"})
-        else:
-            r = await client.delete(f"/api/admin/appointments/{confermato.id}", headers=auth(admin_tokens))
-        assert r.status_code in (200, 204), r.text
+        corpo = {"reject": {"reason": "x"}, "complete": {}, "checkout": {"method": "contanti", "amount": 30}}
+        r = await client.post(f"/api/admin/appointments/{confermato.id}/{come}",
+                              headers=auth(admin_tokens), json=corpo[come])
+        assert r.status_code == 200, r.text
         stato = (await db.execute(select(Appointment.status).where(Appointment.id == nuova))).scalar_one()
         assert stato == AppointmentStatus.cancelled
 

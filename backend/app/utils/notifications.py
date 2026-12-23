@@ -158,12 +158,15 @@ async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=N
                     await email_util.send_rejected_email(appointment, resta)
                 elif tipo == "annullamento":
                     await email_util.send_cancelled_email(appointment, prima or appointment.start_time)
+                elif tipo == "proposta":
+                    await email_util.send_proposal_email(appointment)
                 else:
                     await email_util.send_moved_email(appointment, prima)
                 consegnata = True
             except Exception:
                 _fallita(tipo, "email", id_appuntamento=appointment.id)
-        if client.phone and await avvisi_su_whatsapp(db):
+        # Per la proposta non c'è un template approvato.
+        if tipo != "proposta" and client.phone and await avvisi_su_whatsapp(db):
             tentata = True
             try:
                 await wa_util.send_client_change(

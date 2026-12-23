@@ -137,12 +137,10 @@ export default function LoginPage() {
       if (res?.status === 403 && bassa.includes('telefono')) {
         setMode('verify-phone')
         setPhoneSent(res?.data?.phone ?? null)
-        setNotice('Ti abbiamo mandato un codice su WhatsApp.')
-        resendPhoneCode(email).catch(() => {})
+        await handleResendPhone()
       } else if (res?.status === 403 && bassa.includes('verificat')) {
         setMode('verify')
-        setNotice('Ti abbiamo inviato un codice. Controlla la tua email.')
-        resendVerificationCode(email).catch(() => {})
+        await handleResend()
       } else if (bassa === 'account disabilitato') {
         setError('Questo account è disattivato. Contatta il salone.')
       } else if (res?.status === 401) {
@@ -254,7 +252,7 @@ export default function LoginPage() {
       const result = await resendVerificationCode(email)
       setCode('')
       if (result.email_sent) {
-        setNotice('Ti abbiamo inviato un nuovo codice.')
+        setNotice('Ti abbiamo inviato un nuovo codice. Controlla la tua email.')
       } else {
         setNotice('')
         setError(

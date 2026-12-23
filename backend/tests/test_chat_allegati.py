@@ -75,7 +75,9 @@ class TestArrivano:
         """Il backend scaricherà quell'URL con le credenziali dell'account:
         non deve poter puntare altrove."""
         await _arriva(client, media=[("https://altrove.example/x.jpg", "image/jpeg")])
-        assert (await db.execute(select(ChatMessage))).scalars().all() == []
+        # Che ha scritto si vede, l'indirizzo no.
+        messaggio = (await db.execute(select(ChatMessage))).scalar_one()
+        assert not messaggio.media and "altrove" not in messaggio.body
 
     async def test_la_pagina_non_vede_l_url(self, client, admin_tokens):
         await _arriva(client, media=[(TWILIO_MEDIA, "audio/ogg")])

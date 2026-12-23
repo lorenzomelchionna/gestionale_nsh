@@ -50,6 +50,7 @@ FRONT_PKG = "frontend/package.json"
 FRONT_LOCK = "frontend/package-lock.json"
 BACK_VERSION = "backend/app/version.py"
 CHANGELOG = "CHANGELOG.md"
+NOVITA = "frontend/src/config/novita.json"
 
 LIVELLI = ("patch", "minor", "major")
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -185,6 +186,18 @@ def aggiungi_al_changelog(sezione: str, radice: Path = ROOT) -> None:
     file.write_text(testo, encoding="utf-8")
 
 
+def firma_novita(versione: str, data: dt.date, radice: Path = ROOT) -> bool:
+    """Le voci scritte sotto «prossima» diventano di questa versione. Falso se
+    non ce n'erano: un rilascio di sola manutenzione non ha niente da dire."""
+    file = radice / NOVITA
+    voci = json.loads(file.read_text(encoding="utf-8"))
+    if not voci or voci[0]["versione"] != "prossima":
+        return False
+    voci[0]["versione"], voci[0]["data"] = versione, data.isoformat()
+    file.write_text(json.dumps(voci, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
+
+
 def note_versione(versione: str, testo_changelog: str) -> str:
     m = re.search(rf"^## \[{re.escape(versione)}\][^\n]*\n(.*?)(?=^## \[|\Z)", testo_changelog, re.M | re.S)
     if not m:
@@ -296,7 +309,9 @@ def cmd_prepare(args) -> int:
 
     scrivi_versione(nuova)
     aggiungi_al_changelog(sezione)
-    git("add", FRONT_PKG, FRONT_LOCK, BACK_VERSION, CHANGELOG)
+    if not firma_novita(nuova, dt.date.today()):
+        print(f"Nessuna voce «prossima» in {NOVITA}: la pagina Novità resta com'è.")
+    git("add", FRONT_PKG, FRONT_LOCK, BACK_VERSION, CHANGELOG, NOVITA)
     git("commit", "-m", f"chore(release): v{nuova}")
     git("push", "--quiet", "origin", "develop")
     print(f"Commit di rilascio v{nuova} pubblicato su develop.")

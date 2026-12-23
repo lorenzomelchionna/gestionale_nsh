@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { CalendarSearch, ChevronRight, Download, NotebookPen } from 'lucide-react'
 import { exportAppointments, getAppointments, getCollaborators, updateAppointment } from '@/services/api'
@@ -14,6 +14,7 @@ import {
   PageHeader, SearchInput, Segmented, EmptyState, NonCaricato, SkeletonList, Pagination,
 } from '@/components/ui'
 import clsx from 'clsx'
+import { parseISO } from '@/utils/ora'
 
 const STATUS_LABELS: Record<string, string> = {
   pending: 'In attesa',
@@ -29,6 +30,7 @@ const STATUS_OPTIONS = [
   { value: 'completed', label: 'Completati' },
   { value: 'confirmed', label: 'Confermati' },
   { value: 'pending', label: 'In attesa' },
+  { value: 'rescheduled', label: 'Riprogrammati' },
   { value: 'cancelled', label: 'Annullati' },
   { value: 'rejected', label: 'Rifiutati' },
 ]
@@ -60,9 +62,11 @@ export default function AppointmentsPage() {
     return () => clearTimeout(t)
   }, [search])
 
+  // Anche chi non lavora più qui: sono i suoi appuntamenti che si cercano,
+  // per riassegnarli.
   const { data: collabsData } = useQuery({
-    queryKey: ['collaborators-active'],
-    queryFn: () => getCollaborators({ active_only: true }),
+    queryKey: ['collaborators'],
+    queryFn: () => getCollaborators(),
   })
   const collaborators = collabsData?.items ?? []
 

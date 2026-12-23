@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { format, isToday, parseISO } from 'date-fns'
+import { format, isToday } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { WifiOff } from 'lucide-react'
-import { OGNI_MS, leggiCopia, salvaCopia, useOffline } from './agenda'
+import { OGNI_MS, RIPROVA_MS, leggiCopia, salvaCopia, useOffline } from './agenda'
 import { accendiOffline } from './registra'
+import { parseISO } from '@/utils/ora'
 
 /**
  * Tiene aggiornata la copia offline dell'agenda mentre il gestionale è
@@ -17,12 +18,21 @@ export function useAgendaOffline() {
 
   useEffect(() => {
     accendiOffline()
-    const aggiorna = () => { if (navigator.onLine) void salvaCopia() }
-    aggiorna()
-    const timer = window.setInterval(aggiorna, OGNI_MS)
+    let ultima = 0
+    const aggiorna = async () => {
+      if (!navigator.onLine) return
+      ultima = Date.now()
+      // Il server ha risposto: se a schermo c'era la copia, si torna ai dati
+      // veri. Prima l'avviso si spegneva e la griglia restava quella vecchia.
+      if (await salvaCopia() && useOffline.getState().daCopia.size) void qc.invalidateQueries()
+    }
+    void aggiorna()
+    const timer = window.setInterval(() => {
+      if (useOffline.getState().daCopia.size || Date.now() - ultima >= OGNI_MS) void aggiorna()
+    }, RIPROVA_MS)
     const online = () => {
       segnaRete(true)
-      aggiorna()
+      void aggiorna()
       // Le schermate che stavano mostrando la copia tornano ai dati veri.
       void qc.invalidateQueries()
     }
@@ -44,8 +54,8 @@ function quando(iso: string) {
 
 /** La fascia in cima al gestionale quando si sta lavorando senza server. */
 export function AvvisoOffline() {
-  const { senzaRete, inUso } = useOffline()
-  if (!senzaRete && !inUso) return null
+  const { senzaRete, daCopia } = useOffline()
+  if (!senzaRete && !daCopia.size) return null
   const copia = leggiCopia()
 
   return (

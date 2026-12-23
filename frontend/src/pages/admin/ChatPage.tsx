@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO, formatDistanceToNowStrict, isSameDay, isThisYear, isToday, isYesterday } from 'date-fns'
+import { format, formatDistanceToNowStrict, isSameDay, isThisYear, isToday, isYesterday } from 'date-fns'
 import { it } from 'date-fns/locale'
 import {
   MessageSquare, Send, ChevronLeft, AlertTriangle, Archive, ArchiveRestore, Loader2, Clock, User,
@@ -17,6 +17,7 @@ import type { ChatChannelStatus, ChatMedia, ChatMessage, Conversation } from '@/
 import { PageHeader, EmptyState, NonCaricato, SkeletonList } from '@/components/ui'
 import { testoErrore } from '@/utils/errori'
 import clsx from 'clsx'
+import { parseISO } from '@/utils/ora'
 
 // Oltre, Twilio rifiuta il messaggio.
 const MAX_RISPOSTA = 1600
@@ -276,12 +277,28 @@ function Thread({ conversationId, bozze, onBack, onChanged }: {
 
   const { data: conv, isLoading } = convQ
 
+  // I messaggi più vecchi, chiesti a mano. `convQ` rilegge gli ultimi ogni
+  // pochi secondi: questi restano com'erano, e davanti.
+  const [vecchi, setVecchi] = useState<{ messaggi: ChatMessage[]; altri: boolean } | null>(null)
+  const primoRecente = conv?.messages[0]?.id
+  const messaggi = [
+    ...(vecchi?.messaggi.filter(m => primoRecente == null || m.id < primoRecente) ?? []),
+    ...(conv?.messages ?? []),
+  ]
+  const vecchiMut = useMutation({
+    mutationFn: () => getConversation(conversationId, messaggi[0]?.id),
+    onSuccess: pagina => setVecchi({
+      messaggi: [...pagina.messages, ...messaggi],
+      altri: pagina.altri_messaggi,
+    }),
+  })
+
   // Opening the thread clears its unread badge server-side; refresh the list.
   useEffect(() => { if (conv) onChanged() }, [conv?.id])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
-  }, [conv?.messages.length])
+  }, [conv?.messages[conv.messages.length - 1]?.id])
 
   const replyMut = useMutation({
     mutationFn: (body: string) => replyToConversation(conversationId, body),
@@ -486,7 +503,7 @@ function Thread({ conversationId, bozze, onBack, onChanged }: {
           <div className="space-y-3 text-sm text-foreground">
             <p>
               La conversazione con <strong>{conv.display_name}</strong> e tutti i
-              suoi {conv.messages.length} messaggi spariscono dal gestionale.
+              suoi messaggi spariscono dal gestionale.
               Non si può annullare.
             </p>
             <p className="text-muted-foreground">
@@ -504,9 +521,24 @@ function Thread({ conversationId, bozze, onBack, onChanged }: {
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2.5 min-h-0">
-        {conv.messages.map((m, i) => (
+        {(vecchi ? vecchi.altri : conv.altri_messaggi) && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => vecchiMut.mutate()}
+              disabled={vecchiMut.isPending}
+              className="btn-secondary btn-sm"
+            >
+              {vecchiMut.isPending ? 'Carico…' : 'Mostra messaggi precedenti'}
+            </button>
+            {vecchiMut.isError && (
+              <p role="alert" className="text-[13px] text-danger mt-2">Non sono arrivati. Riprova.</p>
+            )}
+          </div>
+        )}
+        {messaggi.map((m, i) => (
           <Fragment key={m.id}>
-            {!isSameDay(parseISO(m.created_at), parseISO(conv.messages[i - 1]?.created_at ?? '')) && (
+            {!isSameDay(parseISO(m.created_at), parseISO(messaggi[i - 1]?.created_at ?? '')) && (
               <p className="text-center text-[11px] text-ink-3 py-1">{giornoMessaggio(m.created_at)}</p>
             )}
             <Message message={m} />

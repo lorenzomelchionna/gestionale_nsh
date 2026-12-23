@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { User } from '@/types'
 import { setTokens, clearTokens, quandoSessioneFinisce, rileggiTokens, sessioneAperta } from '@/services/api'
+import { queryClient } from '@/services/cache'
 import { spegniOffline } from '@/offline/registra'
 import type { TokenResponse } from '@/types'
 
@@ -35,6 +36,11 @@ export const useAuthStore = create<AuthState>()(
     }
   )
 )
+
+// Cambia la persona, anche da un'altra scheda: via i dati di quella di prima.
+useAuthStore.subscribe((ora, prima) => {
+  if (ora.user?.id !== prima.user?.id) queryClient.clear()
+})
 
 quandoSessioneFinisce(() => useAuthStore.getState().logout())
 

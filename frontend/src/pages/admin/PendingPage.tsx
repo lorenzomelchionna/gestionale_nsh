@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { differenceInMinutes, format, parseISO } from 'date-fns'
+import { differenceInMinutes, format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { Clock, CalendarDays, User, Check, Scissors, X } from 'lucide-react'
 import {
@@ -11,6 +11,7 @@ import AvvisoCliente from '@/components/admin/AvvisoCliente'
 import { testoErrore } from '@/utils/errori'
 import { aggiornaAppuntamenti } from '@/utils/aggiorna'
 import { PageHeader, EmptyState, Errore, NonCaricato, SkeletonList } from '@/components/ui'
+import { parseISO } from '@/utils/ora'
 
 export default function PendingPage() {
   const qc = useQueryClient()

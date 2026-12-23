@@ -129,6 +129,10 @@ class TestLoStessoDueVolte:
         assert sorted(r.status_code for r in risposte) == [202, 409]
 
     async def test_un_altro_testo_o_un_altro_gruppo_passano(self, client, db, admin_tokens, clienti):
+        # Le schede di oggi non sono «inattive»: queste ci sono da mesi.
+        for c in clienti:
+            c.created_at = datetime.now(timezone.utc) - timedelta(days=200)
+        await db.commit()
         await client.post(SEND, headers=auth(admin_tokens), json=CORPO)
         for diverso in ({"body": "Altro"}, {"filter": {"type": "inactive", "inactive_days": 30}}):
             r = await client.post(SEND, headers=auth(admin_tokens), json={**CORPO, **diverso})

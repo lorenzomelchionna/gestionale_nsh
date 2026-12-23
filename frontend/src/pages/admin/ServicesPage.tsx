@@ -16,7 +16,7 @@ export default function ServicesPage() {
   const [showForm, setShowForm] = useState(false)
   const [selected, setSelected] = useState<Service | null>(null)
 
-  const elenco = useQuery({ queryKey: ['services'], queryFn: () => getServices() })
+  const elenco = useQuery({ queryKey: ['services', 'tutti'], queryFn: () => getServices() })
   const { data, isLoading } = elenco
   const inv = () => qc.invalidateQueries({ queryKey: ['services'] })
 

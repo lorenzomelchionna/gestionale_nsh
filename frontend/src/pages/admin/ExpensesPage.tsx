@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { Plus, Trash2, TrendingDown } from 'lucide-react'
 import { getExpenses, createExpense, deleteExpense } from '@/services/api'
 import type { Expense } from '@/types'
@@ -9,12 +9,13 @@ import Conferma from '@/components/admin/Conferma'
 import { testoErrore } from '@/utils/errori'
 import { aggiornaIncassi } from '@/utils/aggiorna'
 import { PageHeader, EmptyState, SkeletonList, NonCaricato } from '@/components/ui'
+import { adesso, parseISO } from '@/utils/ora'
 
 const CATEGORIES = ['Affitto', 'Forniture', 'Utenze', 'Acquisto prodotti', 'Marketing', 'Altro']
 
 export default function ExpensesPage() {
   const qc = useQueryClient()
-  const today = format(new Date(), 'yyyy-MM-dd')
+  const today = format(adesso(), 'yyyy-MM-dd')
   const [dateFrom, setDateFrom] = useState(today.slice(0, 7) + '-01')
   const [dateTo, setDateTo] = useState(today)
   const [showCreate, setShowCreate] = useState(false)
@@ -213,7 +214,7 @@ function ExpenseFormModal({ onClose, onSave, loading, error }: {
 }) {
   const [form, setForm] = useState({
     description: '', amount: '', category: 'Forniture',
-    date: format(new Date(), 'yyyy-MM-dd'), notes: '',
+    date: format(adesso(), 'yyyy-MM-dd'), notes: '',
   })
 
   return (

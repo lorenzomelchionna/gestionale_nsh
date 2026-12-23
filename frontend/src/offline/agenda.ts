@@ -9,6 +9,7 @@ import type {
   Absence, Appointment, BookingConfig, Chiusure, Collaborator, ExtraWorkDay,
 } from '@/types'
 import { CHIAVE_COPIA as CHIAVE } from './copia'
+import { adesso, parseISO } from '@/utils/ora'
 export { cancellaCopia } from './copia'
 
 /**
@@ -39,6 +40,8 @@ export const GIORNI_PRIMA = 1
 export const GIORNI_DOPO = 14
 /** Ogni quanto si rinnova la copia mentre il gestionale è aperto. */
 export const OGNI_MS = 5 * 60_000
+/** Ogni quanto si riprova mentre si sta guardando la copia. */
+export const RIPROVA_MS = 30_000
 
 export interface Copia {
   versione: number
@@ -60,19 +63,25 @@ export interface Copia {
 interface StatoOffline {
   /** Il browser dice di non avere rete. */
   senzaRete: boolean
-  /** Almeno una schermata sta mostrando la copia invece dei dati veri. */
-  inUso: boolean
-  segnaInUso: () => void
+  /** Quali dati a schermo vengono dalla copia. Un nome entra quando la sua
+      chiamata non arriva al server ed esce quando arriva: così l'avviso c'è
+      finché serve, né più a lungo né di meno. */
+  daCopia: ReadonlySet<string>
+  segna: (cosa: string, daCopia: boolean) => void
   segnaRete: (c: boolean) => void
-  tornatoOnline: () => void
 }
 
 export const useOffline = create<StatoOffline>()(set => ({
   senzaRete: typeof navigator !== 'undefined' ? !navigator.onLine : false,
-  inUso: false,
-  segnaInUso: () => set({ inUso: true }),
+  daCopia: new Set<string>(),
+  segna: (cosa, daCopia) => set(s => {
+    if (s.daCopia.has(cosa) === daCopia) return s
+    const nuovo = new Set(s.daCopia)
+    if (daCopia) nuovo.add(cosa)
+    else nuovo.delete(cosa)
+    return { daCopia: nuovo }
+  }),
   segnaRete: (c: boolean) => set({ senzaRete: !c }),
-  tornatoOnline: () => set({ inUso: false, senzaRete: false }),
 }))
 
 // ── Lettura e scrittura ───────────────────────────────────────────
@@ -98,7 +107,7 @@ export function erroreDiRete(e: unknown): boolean {
 /** Rinnova la copia. Ogni pezzo per conto suo: se uno non arriva, resta
     quello di prima. Delle impostazioni del salone si salvano solo i giorni
     di chiusura, che tutto lo staff può leggere. */
-export async function salvaCopia(oggi = new Date()): Promise<boolean> {
+export async function salvaCopia(oggi = adesso()): Promise<boolean> {
   const dal = format(addDays(oggi, -GIORNI_PRIMA), 'yyyy-MM-dd')
   const al = format(addDays(oggi, GIORNI_DOPO), 'yyyy-MM-dd')
   const [appuntamenti, collaboratori, chiusure, assenze, straordinari] = await Promise.allSettled([
@@ -129,27 +138,31 @@ export async function salvaCopia(oggi = new Date()): Promise<boolean> {
   } catch {
     return false // spazio pieno o storage bloccato: meglio niente copia che una rotta
   }
-  useOffline.getState().tornatoOnline()
+  useOffline.getState().segnaRete(true)
   return true
 }
 
 /**
  * La chiamata al server, e se il server non risponde la stessa risposta
  * presa dalla copia. `daCopia` restituisce `undefined` quando la copia non
- * ha quel dato: allora resta l'errore, come prima.
+ * ha quel dato: allora resta l'errore, come prima. `cosa` è il nome del dato,
+ * per l'avviso in cima.
  */
 export async function conRiserva<T>(
+  cosa: string,
   chiamata: () => Promise<T>,
   daCopia: (copia: Copia) => T | undefined,
 ): Promise<T> {
   try {
-    return await chiamata()
+    const dati = await chiamata()
+    useOffline.getState().segna(cosa, false)
+    return dati
   } catch (e) {
     if (!erroreDiRete(e)) throw e
     const copia = leggiCopia()
     const dati = copia ? daCopia(copia) : undefined
     if (dati === undefined) throw e
-    useOffline.getState().segnaInUso()
+    useOffline.getState().segna(cosa, true)
     return dati
   }
 }
@@ -159,10 +172,10 @@ export async function conRiserva<T>(
 /** Gli appuntamenti che iniziano fra `da` e `a` (orari locali del salone,
     `yyyy-MM-ddTHH:mm:ss` come li manda il calendario). */
 export function appuntamentiFra(copia: Copia, da: string, a: string, collaboratore?: number) {
-  const inizio = new Date(da).getTime()
-  const fine = new Date(a).getTime()
+  const inizio = parseISO(da).getTime()
+  const fine = parseISO(a).getTime()
   const items = copia.appuntamenti.filter(x => {
-    const t = new Date(x.start_time).getTime()
+    const t = parseISO(x.start_time).getTime()
     return t >= inizio && t <= fine && (collaboratore == null || x.collaborator_id === collaboratore)
   })
   return { items, total: items.length, page: 1, page_size: items.length, pages: 1 }

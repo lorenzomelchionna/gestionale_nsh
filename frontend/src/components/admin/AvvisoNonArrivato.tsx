@@ -1,6 +1,7 @@
-import { isPast, parseISO } from 'date-fns'
+import { isPast } from 'date-fns'
 import { AlertTriangle } from 'lucide-react'
 import type { Appointment } from '@/types'
+import { parseISO } from '@/utils/ora'
 
 const COSA: Record<string, string> = {
   conferma: 'La conferma non è arrivata',

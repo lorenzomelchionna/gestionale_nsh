@@ -115,6 +115,20 @@ class TestFile:
         lock = json.loads((copia / r.FRONT_LOCK).read_text())
         assert lock["packages"][""]["version"] == "7.8.9"
 
+    def test_le_novita_prendono_numero_e_data(self, copia):
+        file = copia / r.NOVITA
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps([
+            {"versione": "prossima", "data": None, "voci": ["è così"]},
+            {"versione": "1.0.0", "data": "2026-09-29", "voci": ["prima"]},
+        ]))
+        assert r.firma_novita("7.8.9", dt.date(2027, 1, 2), radice=copia)
+        dati = json.loads(file.read_text(encoding="utf-8"))
+        assert dati[0] == {"versione": "7.8.9", "data": "2027-01-02", "voci": ["è così"]}
+        # Senza voci nuove non tocca quelle di prima.
+        assert not r.firma_novita("7.9.0", dt.date(2027, 1, 3), radice=copia)
+        assert json.loads(file.read_text(encoding="utf-8")) == dati
+
     def test_file_disallineati_bloccano(self, copia):
         pkg = copia / r.FRONT_PKG
         dati = json.loads(pkg.read_text())

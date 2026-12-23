@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import {
   Plus, Gift, Mail, MailCheck, Ban, ChevronRight, Copy, Check, X,
@@ -17,6 +17,7 @@ import {
   PageHeader, SearchInput, Segmented, EmptyState, NonCaricato, SkeletonList, Pagination,
 } from '@/components/ui'
 import clsx from 'clsx'
+import { parseISO } from '@/utils/ora'
 
 const STATUS_OPTIONS: { value: GiftCardStatus | ''; label: string }[] = [
   { value: '', label: 'Tutti' },

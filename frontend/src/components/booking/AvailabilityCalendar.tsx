@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
-  addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format,
-  isSameMonth, startOfMonth, startOfToday, startOfWeek, subMonths,
+  addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth,
+  startOfDay, startOfWeek, subMonths,
 } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { Loader2 } from 'lucide-react'
@@ -11,6 +11,7 @@ import { publicGetAvailabilityCalendar } from '@/services/publicApi'
 import { NonCaricato } from '@/components/ui'
 import { TELEFONO } from '@/config/business'
 import { statoErrore } from '@/utils/errori'
+import { adesso, parseISO } from '@/utils/ora'
 
 const WEEKDAYS = ['L', 'M', 'M', 'G', 'V', 'S', 'D']
 
@@ -36,8 +37,8 @@ interface Props {
 export default function AvailabilityCalendar({
   serviceIds, collaboratorId, value, onChange, sostituisce,
 }: Props) {
-  const today = startOfToday()
-  const [month, setMonth] = useState(() => (value ? new Date(value) : today))
+  const today = startOfDay(adesso())
+  const [month, setMonth] = useState(() => (value ? parseISO(value) : today))
 
   // Weeks are padded to whole rows, so the request covers the leading and
   // trailing days of adjacent months that the grid actually displays.

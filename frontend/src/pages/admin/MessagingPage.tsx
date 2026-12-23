@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { Send, Eye, Mail, MessageCircle } from 'lucide-react'
 import { getInvii, getProducts, previewMessage, sendMessage } from '@/services/api'
@@ -8,6 +8,7 @@ import type { InvioMassa, MessageFilter, FilterType, PreviewResponse } from '@/t
 import { PageHeader } from '@/components/ui'
 import Sheet from '@/components/ui/Sheet'
 import clsx from 'clsx'
+import { parseISO } from '@/utils/ora'
 
 type Channel = 'email' | 'whatsapp' | 'both'
 
@@ -131,7 +132,13 @@ export default function MessagingPage() {
   })
 
   // WA mode: no subject required
-  const canSend = body.trim() && (channel === 'whatsapp' || subject.trim())
+  // Il gruppo va scelto per intero: a metà erano zero clienti, o i 90 giorni
+  // che il server mette da sé, senza che nessuno lo dicesse.
+  const manca = filter.type === 'product_buyers' && !filter.product_id ? 'Scegli il prodotto.'
+    : filter.type === 'birthday_month' && !filter.birthday_month ? 'Scegli il mese.'
+    : filter.type === 'inactive' && !filter.inactive_days ? 'Scrivi da quanti giorni.'
+    : ''
+  const canSend = !manca && body.trim() && (channel === 'whatsapp' || subject.trim())
 
   return (
     <div className="space-y-5 max-w-2xl">
@@ -143,7 +150,9 @@ export default function MessagingPage() {
             <Option
               key={opt.value}
               on={filter.type === opt.value}
-              onClick={() => cambia(setFilter)({ type: opt.value })}
+              onClick={() => cambia(setFilter)({
+                type: opt.value, inactive_days: opt.value === 'inactive' ? 90 : undefined,
+              })}
             >
               {opt.label}
             </Option>
@@ -171,8 +180,8 @@ export default function MessagingPage() {
             <label className="label">Inattivi da almeno (giorni)</label>
             <input
               type="number" min={1} className="input w-32 tabular-nums"
-              value={filter.inactive_days ?? 90}
-              onChange={e => cambia(setFilter)({ ...filter, inactive_days: Number(e.target.value) })}
+              value={filter.inactive_days ?? ''}
+              onChange={e => cambia(setFilter)({ ...filter, inactive_days: Number(e.target.value) || undefined })}
             />
           </div>
         )}
@@ -192,6 +201,7 @@ export default function MessagingPage() {
             </select>
           </div>
         )}
+        {manca && <p className="note">{manca}</p>}
       </Section>
 
       <Section title="Canale">

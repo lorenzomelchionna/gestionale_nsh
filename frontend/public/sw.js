@@ -9,7 +9,7 @@
  *
  * Cosa fa, e niente di più:
  * - le pagine (navigazioni): prima la rete, salvando ogni volta la pagina
- *   ricevuta, e se la rete non risponde l'ultima salvata;
+ *   ricevuta, e se la rete o il sito non rispondono l'ultima salvata;
  * - `/assets/…` (nomi con l'hash, non cambiano mai): dalla cache se ci sono,
  *   altrimenti dalla rete e poi in cache;
  * - tutto il resto, `/api/` compresa, non lo tocca: passa com'è.
@@ -42,6 +42,8 @@ async function salvaGuscio() {
   await Promise.all(file.map(f => cache.add(f).catch(() => undefined)))
 }
 
+const paginaSalvata = () => caches.match('/index.html', { cacheName: CACHE, ignoreVary: true })
+
 self.addEventListener('install', evento => {
   evento.waitUntil(salvaGuscio().catch(() => undefined).then(() => self.skipWaiting()))
 })
@@ -64,7 +66,9 @@ self.addEventListener('fetch', evento => {
 
   if (richiesta.mode === 'navigate') {
     evento.respondWith(
-      fetch(richiesta).then(risposta => {
+      fetch(richiesta).then(async risposta => {
+        // L'ingresso di Railway risponde, il sito no: come senza rete.
+        if ([502, 503, 504].includes(risposta.status)) return (await paginaSalvata()) || risposta
         // L'ultima pagina vista è quella da usare offline: nomina il bundle
         // che il browser ha appena caricato (e che finisce in cache sotto).
         if (risposta.ok && (risposta.headers.get('content-type') || '').includes('text/html')) {
@@ -72,10 +76,7 @@ self.addEventListener('fetch', evento => {
           caches.open(CACHE).then(c => c.put('/index.html', copia))
         }
         return risposta
-      }).catch(async () => {
-        const salvata = await caches.match('/index.html', { cacheName: CACHE, ignoreVary: true })
-        return salvata || Response.error()
-      }),
+      }).catch(async () => (await paginaSalvata()) || Response.error()),
     )
     return
   }

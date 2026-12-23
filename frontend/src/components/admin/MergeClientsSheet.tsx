@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowRight, Search } from 'lucide-react'
 import { getClients, mergeClients, previewClientMerge } from '@/services/api'
 import type { Client } from '@/types'
 import Sheet from '@/components/ui/Sheet'
+import { aggiornaAppuntamenti } from '@/utils/aggiorna'
 
 /** Nomi leggibili per le tabelle che la fusione sposta. Chi preme il pulsante
  *  non deve sapere che esiste una tabella `registro_messaggi`. */
@@ -69,6 +70,10 @@ export default function MergeClientsSheet({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clients'] })
       queryClient.invalidateQueries({ queryKey: ['client', target.id] })
+      queryClient.invalidateQueries({ queryKey: ['clients-all'] })
+      queryClient.invalidateQueries({ queryKey: ['waitlist'] })
+      queryClient.invalidateQueries({ queryKey: ['conversations'] })
+      void aggiornaAppuntamenti(queryClient)
       onClose()
     },
     onError: (e: any) =>

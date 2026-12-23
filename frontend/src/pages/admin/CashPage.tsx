@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import clsx from 'clsx'
 import { Plus, Undo2, Wallet } from 'lucide-react'
 import { getPayments, createPayment, reversePayment } from '@/services/api'
@@ -11,6 +11,7 @@ import { PageHeader, EmptyState, NonCaricato, SkeletonList } from '@/components/
 import Conferma from '@/components/admin/Conferma'
 import { testoErrore } from '@/utils/errori'
 import ProdottiVenduti, { type RigaVendita, rigaValida, prezzoRiga, totaleProdotti } from '@/components/admin/ProdottiVenduti'
+import { adesso, parseISO } from '@/utils/ora'
 
 const METHOD_LABELS: Record<string, string> = { contanti: 'Contanti', carta: 'Carta', misto: 'Misto' }
 const TYPE_LABELS: Record<string, string> = {
@@ -55,7 +56,7 @@ function effectiveCard(p: Payment): number {
 
 export default function CashPage() {
   const qc = useQueryClient()
-  const today = format(new Date(), 'yyyy-MM-dd')
+  const today = format(adesso(), 'yyyy-MM-dd')
   const [dateFrom, setDateFrom] = useState(today)
   const [dateTo, setDateTo] = useState(today)
   const [showCreate, setShowCreate] = useState(false)

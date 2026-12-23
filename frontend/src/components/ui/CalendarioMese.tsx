@@ -3,6 +3,7 @@ import { addDays, addMonths, format, getDaysInMonth, isSameDay, startOfMonth, su
 import { it } from 'date-fns/locale'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import clsx from 'clsx'
+import { adesso } from '@/utils/ora'
 
 const GIORNI = ['Lu', 'Ma', 'Me', 'Gi', 'Ve', 'Sa', 'Do']
 
@@ -28,7 +29,7 @@ export default function CalendarioMese({ scelto, onScegli, disabilitato, chiuso 
     ...Array<null>(vuoti).fill(null),
     ...Array.from({ length: getDaysInMonth(mese) }, (_, i) => addDays(primo, i)),
   ]
-  const oggi = new Date()
+  const oggi = adesso()
 
   return (
     <div className="border border-border overflow-hidden bg-surface">

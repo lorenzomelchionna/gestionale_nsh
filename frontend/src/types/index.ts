@@ -54,6 +54,8 @@ export interface Client {
   notes: string | null
   is_active: boolean
   account_id: number | null
+  /** L'email con cui entra nel portale, solo se non è quella della scheda. */
+  portal_email?: string | null
   created_at: string
 }
 
@@ -403,6 +405,8 @@ export interface WaitlistEntryWithNames extends WaitlistEntry {
   client_name: string
   service_name: string
   collaborator_name: string | null
+  client_phone: string | null
+  client_has_email: boolean
 }
 
 export interface WaitlistCreate {
@@ -453,6 +457,8 @@ export interface Conversation {
 
 export interface ConversationDetail extends Conversation {
   messages: ChatMessage[]
+  /** Ce ne sono di più vecchi, da chiedere con `prima_di`. */
+  altri_messaggi: boolean
   /** Le schede in uso col numero della chat. Più di una: il nome lo sceglie il salone. */
   schede_stesso_numero: { id: number; nome: string }[]
 }

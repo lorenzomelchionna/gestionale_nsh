@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { Outlet, Link, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   LayoutDashboard, Calendar, Users, Scissors, Package,
@@ -167,7 +167,8 @@ export default function AdminLayout() {
   const currentLabel =
     [...navItems]
       .sort((a, b) => b.to.length - a.to.length)
-      .find(i => location.pathname.startsWith(i.to))?.label ?? 'New Style Hair'
+      .find(i => location.pathname.startsWith(i.to))?.label
+    ?? (location.pathname === '/admin/novita' ? 'Novità' : 'New Style Hair')
 
   return (
     <div className="min-h-[100dvh] bg-background lg:flex lg:flex-col lg:h-[100dvh] lg:overflow-hidden">
@@ -301,9 +302,9 @@ export default function AdminLayout() {
                 </span>
                 {/* La versione a piè di pagina: è la prima cosa da sapere quando
                     qualcosa non va — «che versione vedi?». */}
-                <span className="block tabular-nums" title="Versione del gestionale">
-                  {VERSIONE}
-                </span>
+                <Link to="/admin/novita" className="block tabular-nums hover:underline" title="Versione del gestionale: cosa è cambiato">
+                  {VERSIONE} · novità
+                </Link>
                 <button
                   type="button"
                   onClick={() => setCambiaPassword(true)}
@@ -462,7 +463,10 @@ export default function AdminLayout() {
               <span className="text-sm text-foreground truncate">{user?.email}</span>
               <span className="text-xs text-ink-3">
                 {user?.role === 'admin' ? 'Amministratore' : 'Collaboratore'}
-                <span className="tabular-nums"> · {VERSIONE}</span>
+                {' · '}
+                <Link to="/admin/novita" className="tabular-nums underline underline-offset-2">
+                  {VERSIONE}, cosa è cambiato
+                </Link>
               </span>
               <button
                 onClick={() => { setDrawerOpen(false); setCambiaPassword(true) }}

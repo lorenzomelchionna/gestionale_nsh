@@ -24,6 +24,7 @@ import RegistroMessaggiPage from '@/pages/admin/RegistroMessaggiPage'
 import ChatPage from '@/pages/admin/ChatPage'
 import TeamPage from '@/pages/admin/TeamPage'
 import WaitlistPage from '@/pages/admin/WaitlistPage'
+import NovitaPage from '@/pages/admin/NovitaPage'
 
 // Booking portal pages
 import BookingLayout, { useClientAuth } from '@/components/layout/BookingLayout'
@@ -87,6 +88,7 @@ export default function App() {
           <Route path="messaging"            element={<RequireAdmin><MessagingPage /></RequireAdmin>} />
           <Route path="registro"             element={<RequireAdmin><RegistroMessaggiPage /></RequireAdmin>} />
           <Route path="waitlist"             element={<RequireAdmin><WaitlistPage /></RequireAdmin>} />
+          <Route path="novita"               element={<NovitaPage />} />
         </Route>
 
         {/* Booking portal. The home page and the price list stay open — a

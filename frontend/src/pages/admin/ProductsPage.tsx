@@ -20,6 +20,8 @@ export default function ProductsPage() {
   const [showCreate, setShowCreate] = useState(false)
   const [editProduct, setEditProduct] = useState<Product | null>(null)
   const [movementProduct, setMovementProduct] = useState<Product | null>(null)
+  /** Il prodotto è stato creato, la foto no. */
+  const [fotoRifiutata, setFotoRifiutata] = useState<unknown>(null)
   const [photoProduct, setPhotoProduct] = useState<Product | null>(null)
 
   // «Archiviati» esiste perché senza non si potrebbe archiviare: un prodotto
@@ -36,13 +38,23 @@ export default function ProductsPage() {
   const createMut = useMutation({
     // A photo chosen while creating cannot be uploaded until the product has an
     // id, so it goes up as a second call. The product is already saved by then:
-    // if the image fails, the user gets an error about the image, not a lost form.
+    // if the image fails the form moves on to editing it, or a second «Salva»
+    // would create it again, stock included.
     mutationFn: async ({ photo, ...data }: Partial<Product> & { photo?: File | null }) => {
       const created = await createProduct(data)
-      if (photo) await setProductImage(created.id, photo)
-      return created
+      if (!photo) return { created, erroreFoto: null }
+      try {
+        await setProductImage(created.id, photo)
+        return { created, erroreFoto: null }
+      } catch (e) {
+        return { created, erroreFoto: e }
+      }
     },
-    onSuccess: () => { inv(); setShowCreate(false) },
+    onSuccess: ({ created, erroreFoto }) => {
+      inv()
+      setShowCreate(false)
+      if (erroreFoto) { setFotoRifiutata(erroreFoto); setEditProduct(created) }
+    },
   })
   // Stessa forma della creazione, per lo stesso motivo: la foto è una seconda
   // chiamata, e se fallisce le modifiche ai campi sono già salvate.
@@ -52,7 +64,10 @@ export default function ProductsPage() {
       if (photo) await setProductImage(id, photo)
       return saved
     },
-    onSuccess: () => { inv(); setEditProduct(null) },
+    onMutate: () => setFotoRifiutata(null),
+    // Anche se la foto non passa, i campi sono già cambiati.
+    onSettled: inv,
+    onSuccess: () => setEditProduct(null),
   })
   const moveMut = useMutation({
     mutationFn: addProductMovement,
@@ -255,10 +270,13 @@ export default function ProductsPage() {
       {editProduct && (
         <ProductFormModal
           product={editProduct}
-          onClose={() => { setEditProduct(null); updateMut.reset() }}
+          onClose={() => { setEditProduct(null); setFotoRifiutata(null); updateMut.reset() }}
           onSave={(d) => updateMut.mutate({ ...d, id: editProduct.id })}
           loading={updateMut.isPending}
           error={updateMut.error}
+          avviso={fotoRifiutata != null && !updateMut.isError
+            ? `Il prodotto è stato creato, la foto no: ${readError(fotoRifiutata)} Scegline un'altra, o chiudi così.`
+            : undefined}
           onToggleActive={() => updateMut.mutate({
             id: editProduct.id, is_active: !editProduct.is_active,
           })}
@@ -440,12 +458,13 @@ function readError(e: any): string {
  *  in modifica sparisce. Sovrascriverla da qui farebbe cambiare i pezzi a
  *  magazzino senza lasciare una riga in `product_movements` che dica perché —
  *  la strada per farlo è carico/scarico, che invece la lascia. */
-function ProductFormModal({ product, onClose, onSave, loading, error, onToggleActive }: {
+function ProductFormModal({ product, onClose, onSave, loading, error, avviso, onToggleActive }: {
   product?: Product
   onClose: () => void
   onSave: (d: Partial<Product> & { photo?: File | null }) => void
   loading: boolean
   error?: unknown
+  avviso?: string
   onToggleActive?: () => void
 }) {
   const modifica = product !== undefined
@@ -589,6 +608,7 @@ function ProductFormModal({ product, onClose, onSave, loading, error, onToggleAc
           </p>
         )}
 
+        {avviso && <p role="alert" className="text-[13px] text-foreground bg-primary/10 px-3 py-2.5">{avviso}</p>}
         {error != null && <p className="text-[13px] text-danger">{readError(error)}</p>}
       </form>
 

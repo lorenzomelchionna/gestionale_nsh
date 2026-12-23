@@ -2,8 +2,9 @@ import enum
 from datetime import datetime
 from typing import Optional, List
 from sqlalchemy import String, Enum, DateTime, Text, ForeignKey, func, Boolean
-from sqlalchemy.orm import Mapped, mapped_column, relationship, selectinload
+from sqlalchemy.orm import Mapped, mapped_column, relationship, selectinload, validates
 from app.database import Base
+from app.utils.testo import senza_controlli
 
 
 class AppointmentStatus(str, enum.Enum):
@@ -88,6 +89,10 @@ class Appointment(Base):
     sostituisce: Mapped[Optional["Appointment"]] = relationship(
         "Appointment", remote_side="Appointment.id", foreign_keys=[replaces_appointment_id],
     )
+
+    @validates("notes", "visit_notes", "rejection_reason")
+    def _testo_pulito(self, _campo, valore):
+        return senza_controlli(valore)
 
 
 class AppointmentService(Base):

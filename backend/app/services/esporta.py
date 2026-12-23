@@ -19,6 +19,7 @@ from openpyxl.utils import get_column_letter
 
 from app.models.appointment import AppointmentStatus
 from app.utils.tempo import ora_salone
+from app.utils.testo import senza_controlli
 
 STATI = {
     AppointmentStatus.pending: "Da confermare",
@@ -56,7 +57,7 @@ def foglio_appuntamenti(appuntamenti, dal: date, al: date) -> bytes:
         inizio, fine = ora_salone(a.start_time), ora_salone(a.end_time)
         cliente = a.client
         collaboratore = a.collaborator
-        ws.append([
+        ws.append([v if isinstance(v, date) else senza_controlli(v) for v in (
             inizio.date(),
             GIORNI[inizio.weekday()],
             inizio.strftime("%H:%M"),
@@ -67,7 +68,14 @@ def foglio_appuntamenti(appuntamenti, dal: date, al: date) -> bytes:
             " + ".join(s.service.name for s in a.appointment_services if s.service is not None),
             STATI.get(a.status, str(a.status)),
             a.notes or "",
-        ])
+        )])
+        for cella in ws[ws.max_row][1:]:
+            # Testo e basta: `openpyxl` fa di «=…» una formula, e chi apre il
+            # file eseguirebbe quello che una cliente ha scritto nelle note.
+            # Il prefisso serve se la cella si modifica: senza, Excel la rilegge.
+            if cella.value:
+                cella.data_type = "s"
+                cella.quotePrefix = cella.value.startswith(("=", "+", "-", "@"))
         ws.cell(row=ws.max_row, column=1).number_format = "DD/MM/YYYY"
         ws.cell(row=ws.max_row, column=10).alignment = Alignment(wrap_text=True, vertical="top")
 

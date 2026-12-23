@@ -1,4 +1,5 @@
 """Client-facing booking portal endpoints."""
+import logging
 from typing import Annotated, List, Optional
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
@@ -28,6 +29,8 @@ from app.utils.tempo import istante, oggi_salone
 from app.services.availability import (
     CHIUSURA_PORTALE, MINUTI_SLOT, blocca_agenda, busy_slot_offsets, get_available_slots,
 )
+
+log = logging.getLogger("nsh.notifiche")
 
 router = APIRouter(prefix="", tags=["Public Booking"])
 
@@ -86,8 +89,8 @@ def _trigger_new_booking_alert(appointment_id: int):
     try:
         from app.tasks.reminders import notify_new_booking
         notify_new_booking.delay(appointment_id)
-    except Exception as e:
-        print(f"[NOTIFY] Could not queue staff alert for appointment {appointment_id}: {e}")
+    except Exception:
+        log.exception("avviso allo staff non accodato", extra={"id_appuntamento": appointment_id, "tipo": "prenotazione"})
 
 
 def _trigger_change_alert(appointment_id: int):
@@ -95,8 +98,8 @@ def _trigger_change_alert(appointment_id: int):
     try:
         from app.tasks.reminders import notify_change_request
         notify_change_request.delay(appointment_id)
-    except Exception as e:
-        print(f"[NOTIFY] Could not queue change alert for appointment {appointment_id}: {e}")
+    except Exception:
+        log.exception("avviso allo staff non accodato", extra={"id_appuntamento": appointment_id, "tipo": "modifica"})
 
 
 def _trigger_cancellation_alert(appointment_id: int, tipo: str):
@@ -109,8 +112,8 @@ def _trigger_cancellation_alert(appointment_id: int, tipo: str):
     try:
         from app.tasks.reminders import notify_client_cancellation
         notify_client_cancellation.delay(appointment_id, tipo)
-    except Exception as e:
-        print(f"[NOTIFY] Could not queue cancellation alert for appointment {appointment_id}: {e}")
+    except Exception:
+        log.exception("avviso allo staff non accodato", extra={"id_appuntamento": appointment_id, "tipo": "annullamento"})
 
 
 async def _da_sostituire(

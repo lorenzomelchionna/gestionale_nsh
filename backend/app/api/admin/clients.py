@@ -20,6 +20,8 @@ from app.services import client_merge, portal_account, ricerca_clienti, sessioni
 from app.services.chat import collega_conversazione, ricollega_numero
 from app.utils.auth import hash_password
 from app.utils.notifications import avvisi_su_whatsapp
+from app.services.registro import avvisi_non_arrivati
+from app.utils.modifica import applica
 
 router = APIRouter(prefix="/clients", tags=["Clients"])
 
@@ -150,8 +152,7 @@ async def update_client(
     client = result.scalar_one_or_none()
     if not client:
         raise HTTPException(status_code=404, detail="Cliente non trovato")
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(client, field, value)
+    applica(client, payload.model_dump(exclude_unset=True))
     await db.flush()
     # Il numero aggiunto dopo — «i dati mancanti si completano più tardi» — è
     # il caso tipico: la chat di quel numero deve prendere questo nome ora.
@@ -354,4 +355,5 @@ async def get_client_appointments(
     )
     appointments = result.scalars().all()
     whatsapp = await avvisi_su_whatsapp(db)
-    return [AppointmentOutWithNames.from_appointment(a, whatsapp) for a in appointments]
+    mancati = await avvisi_non_arrivati(db, [a.id for a in appointments])
+    return [AppointmentOutWithNames.from_appointment(a, whatsapp, mancati.get(a.id)) for a in appointments]

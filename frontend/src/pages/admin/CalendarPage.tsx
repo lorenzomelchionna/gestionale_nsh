@@ -29,6 +29,7 @@ import clsx from 'clsx'
 import { serviceBlockStyle } from '@/utils/serviceColor'
 import { useAuthStore } from '@/store/authStore'
 import AvvisoCliente from '@/components/admin/AvvisoCliente'
+import AvvisoNonArrivato, { SegnoNonArrivato } from '@/components/admin/AvvisoNonArrivato'
 import ProdottiVenduti, { type RigaVendita, rigaValida, prezzoRiga, totaleProdotti } from '@/components/admin/ProdottiVenduti'
 
 interface DragState {
@@ -1038,7 +1039,7 @@ function DayColumn({ collaborator, date, appointments, absences, extraDays, star
               onClick={(e) => { e.stopPropagation(); onAppointmentClick(appt) }}
             >
               <p className="font-heading text-[16px] leading-tight tracking-[0.02em] truncate">
-                {appt.client_name}
+                <SegnoNonArrivato appuntamento={appt} />{appt.client_name}
               </p>
               {/* Orario e servizio sulla stessa riga: un appuntamento di mezz'ora
                   è alto 48 px, e una terza riga non ci starebbe. */}
@@ -1303,7 +1304,7 @@ function AgendaView({
 
                 <div className="min-w-0 flex-1">
                   <p className="font-heading text-[18px] leading-tight tracking-[0.02em] text-foreground truncate">
-                    {appt.client_name || 'Cliente'}
+                    <SegnoNonArrivato appuntamento={appt} />{appt.client_name || 'Cliente'}
                   </p>
                   {serviceLabel(appt) && (
                     <p className="text-[14px] text-ink-2 truncate mt-0.5">{serviceLabel(appt)}</p>
@@ -1444,7 +1445,7 @@ function WeekDayColumn({ date, collaborators, appointments, absences, extraDays,
               onClick={(e) => { e.stopPropagation(); onAppointmentClick(appt) }}
             >
               {/* The collaborator is named on the block, not signalled by a hue. */}
-              <p className="font-heading text-[14px] leading-tight tracking-[0.02em] truncate">{appt.client_name}</p>
+              <p className="font-heading text-[14px] leading-tight tracking-[0.02em] truncate"><SegnoNonArrivato appuntamento={appt} />{appt.client_name}</p>
               {serviceLabel(appt) && (
                 <p className="text-[11px] leading-tight truncate text-ink-2">{serviceLabel(appt)}</p>
               )}
@@ -1571,6 +1572,7 @@ function AppointmentModal({
     <Sheet onClose={onClose} title="Appuntamento" size="md">
       {/* The record itself, read as a ruled list of entries. */}
       <div className="border-t border-rule-soft">
+        <AvvisoNonArrivato appuntamento={appointment} />
         <Row label="Cliente" value={appointment.client_name ?? '–'} />
         {/* Il telefono qui e non solo nella scheda cliente: senza internet la
             scheda non si apre, e richiamarla è la prima cosa da fare. */}

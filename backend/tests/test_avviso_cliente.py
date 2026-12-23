@@ -14,6 +14,7 @@ from app.models.appointment import Appointment, AppointmentOrigin, AppointmentSe
 from app.models.client import Client
 from app.tasks.reminders import ATTESA_SPOSTAMENTO, _async_avvisa_cliente
 from app.utils import email as email_util
+from app.utils.notifications import NonConsegnato
 from app.utils.tempo import istante
 from tests.conftest import auth, giorno_lavorativo
 
@@ -252,7 +253,8 @@ async def test_un_email_che_non_parte_non_rompe_niente(client, collab_tokens, cr
     monkeypatch.setattr(email_util, "send_email", rotta)
     a = await crea()
     await _post(client, collab_tokens, a, "cancel")
-    assert await _async_avvisa_cliente(a.id, "annullamento") is False
+    with pytest.raises(NonConsegnato):
+        await _async_avvisa_cliente(a.id, "annullamento")
 
 
 async def test_la_coda_giu_non_impedisce_di_annullare(client, collab_tokens, crea, monkeypatch):

@@ -72,8 +72,20 @@ class CollegaScheda(BaseModel):
     client_id: int
 
 
+# Oltre, Twilio rifiuta il messaggio.
+MAX_RISPOSTA = 1600
+
+
 class ReplyRequest(BaseModel):
+    # Il contratto dell'app aveva 4000: il tetto vero sta nel validatore.
     body: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("body")
+    @classmethod
+    def _entro_twilio(cls, v: str) -> str:
+        if len(v) > MAX_RISPOSTA:
+            raise ValueError(f"Al massimo {MAX_RISPOSTA} caratteri")
+        return v
 
 
 class UltimoInArrivo(BaseModel):

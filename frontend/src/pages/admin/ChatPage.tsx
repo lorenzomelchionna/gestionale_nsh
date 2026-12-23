@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO, formatDistanceToNowStrict, isToday } from 'date-fns'
+import { format, parseISO, formatDistanceToNowStrict, isSameDay, isThisYear, isToday, isYesterday } from 'date-fns'
 import { it } from 'date-fns/locale'
 import {
   MessageSquare, Send, ChevronLeft, AlertTriangle, Archive, ArchiveRestore, Loader2, Clock, User,
@@ -15,7 +15,18 @@ import { useAuthStore } from '@/store/authStore'
 import Sheet from '@/components/ui/Sheet'
 import type { ChatChannelStatus, ChatMedia, ChatMessage, Conversation } from '@/types'
 import { PageHeader, EmptyState, NonCaricato, SkeletonList } from '@/components/ui'
+import { testoErrore } from '@/utils/errori'
 import clsx from 'clsx'
+
+// Oltre, Twilio rifiuta il messaggio.
+const MAX_RISPOSTA = 1600
+
+function giornoMessaggio(istante: string) {
+  const d = parseISO(istante)
+  if (isToday(d)) return 'Oggi'
+  if (isYesterday(d)) return 'Ieri'
+  return format(d, isThisYear(d) ? 'EEEE d MMMM' : 'EEEE d MMMM yyyy', { locale: it })
+}
 
 export default function ChatPage() {
   const qc = useQueryClient()
@@ -47,6 +58,9 @@ export default function ChatPage() {
   })
 
   const { data: conversations = [], isLoading } = elenco
+
+  // Il testo lasciato a metà, per conversazione.
+  const bozze = useRef<Record<number, string>>({})
 
   const { data: status } = useQuery({
     queryKey: ['chat-status'],
@@ -151,8 +165,12 @@ export default function ChatPage() {
               />
             </div>
           ) : (
+            // `key`: niente di quello che si stava facendo su una cliente
+            // (testo, conferme aperte, errori) deve passare a un'altra.
             <Thread
+              key={selectedId}
               conversationId={selectedId}
+              bozze={bozze.current}
               onBack={() => setSelectedId(null)}
               onChanged={invalidate}
             />
@@ -236,13 +254,18 @@ function ConversationRow({ conversation: c, active, onClick }: {
   )
 }
 
-function Thread({ conversationId, onBack, onChanged }: {
+function Thread({ conversationId, bozze, onBack, onChanged }: {
   conversationId: number
+  bozze: Record<number, string>
   onBack: () => void
   onChanged: () => void
 }) {
   const qc = useQueryClient()
-  const [draft, setDraft] = useState('')
+  const [draft, setTesto] = useState(bozze[conversationId] ?? '')
+  const setDraft = (testo: string) => {
+    bozze[conversationId] = testo
+    setTesto(testo)
+  }
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const convQ = useQuery({
@@ -262,8 +285,13 @@ function Thread({ conversationId, onBack, onChanged }: {
 
   const replyMut = useMutation({
     mutationFn: (body: string) => replyToConversation(conversationId, body),
-    onSuccess: () => {
-      setDraft('')
+    // Mentre parte non è più una bozza: cambiando conversazione e tornando
+    // non deve ricomparire da mandare. Se non parte, torna.
+    onMutate: () => { delete bozze[conversationId] },
+    onError: (_, body) => { bozze[conversationId] ??= body },
+    onSuccess: (_, body) => {
+      if (bozze[conversationId]?.trim() === body) delete bozze[conversationId]
+      setTesto(t => (t.trim() === body ? '' : t))
       qc.invalidateQueries({ queryKey: ['conversation', conversationId] })
       onChanged()
     },
@@ -322,7 +350,7 @@ function Thread({ conversationId, onBack, onChanged }: {
   const send = (e: React.FormEvent) => {
     e.preventDefault()
     const body = draft.trim()
-    if (body) replyMut.mutate(body)
+    if (body && !replyMut.isPending) replyMut.mutate(body)
   }
 
   return (
@@ -476,7 +504,14 @@ function Thread({ conversationId, onBack, onChanged }: {
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2.5 min-h-0">
-        {conv.messages.map(m => <Message key={m.id} message={m} />)}
+        {conv.messages.map((m, i) => (
+          <Fragment key={m.id}>
+            {!isSameDay(parseISO(m.created_at), parseISO(conv.messages[i - 1]?.created_at ?? '')) && (
+              <p className="text-center text-[11px] text-ink-3 py-1">{giornoMessaggio(m.created_at)}</p>
+            )}
+            <Message message={m} />
+          </Fragment>
+        ))}
         <div ref={bottomRef} />
       </div>
 
@@ -488,6 +523,7 @@ function Thread({ conversationId, onBack, onChanged }: {
               <textarea
                 className="input flex-1 resize-none"
                 rows={1}
+                maxLength={MAX_RISPOSTA}
                 placeholder="Scrivi una risposta..."
                 value={draft}
                 onChange={e => setDraft(e.target.value)}
@@ -525,7 +561,7 @@ function Thread({ conversationId, onBack, onChanged }: {
         )}
         {replyMut.isError && (
           <p role="alert" className="text-[13px] text-danger mt-2">
-            Invio non riuscito. Riprova.
+            {testoErrore(replyMut.error, 'Invio non riuscito. Riprova.')}
           </p>
         )}
       </div>
@@ -562,10 +598,14 @@ function Message({ message: m }: { message: ChatMessage }) {
           <span>{format(parseISO(m.created_at), 'HH:mm')}</span>
           {m.status === 'failed' && (
             <span className="border border-danger bg-surface px-1 font-semibold text-danger">
-              non inviato
+              non arrivato
             </span>
           )}
         </div>
+        {/* Il motivo solo quando è scritto per chi legge: «63016: …». */}
+        {m.status === 'failed' && /^\d+: /.test(m.error ?? '') && (
+          <p className="text-[11px] text-chrome-dim text-right mt-0.5">{m.error!.replace(/^\d+: /, '')}</p>
+        )}
       </div>
     </div>
   )

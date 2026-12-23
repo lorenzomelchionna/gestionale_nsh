@@ -23,12 +23,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterator, Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.database import NASCONDI_VALORI
+from app.models.chat import ChatMessage, MessageDirection, MessageStatus
 from app.models.registro_messaggi import RegistroMessaggio
 
 log = logging.getLogger("nsh.notifiche")
@@ -203,10 +205,22 @@ async def _avanza(
     return True
 
 
+async def _chat_non_arrivata(db: AsyncSession, sid: str, errore: Optional[str]) -> bool:
+    """Una risposta in chat che WhatsApp non ha consegnato lo dice anche in
+    chat, dov'è stata scritta: nel registro non la va a cercare nessuno."""
+    righe = await db.execute(
+        update(ChatMessage)
+        .where(ChatMessage.provider_sid == sid, ChatMessage.direction == MessageDirection.outbound)
+        .values(status=MessageStatus.failed, error=errore)
+    )
+    return bool(righe.rowcount)
+
+
 async def aggiorna_stato(
     db: AsyncSession, id_fornitore: str, stato_twilio: str, codice_errore: Optional[str],
 ) -> bool:
-    """Stato di un WhatsApp, dal callback di Twilio."""
+    """Stato di un WhatsApp, dal callback di Twilio. `False` se il messaggio
+    non si trova: può non essere ancora salvato (vedi la rotta)."""
     nuovo = _DA_TWILIO.get((stato_twilio or "").lower())
     if not nuovo:
         return False
@@ -214,7 +228,40 @@ async def aggiorna_stato(
         f"{codice_errore}: {CODICI_TWILIO.get(codice_errore, 'vedi codice Twilio')}"
         if codice_errore else None
     )
-    return await _avanza(db, "whatsapp", [id_fornitore], nuovo, errore)
+    trovato = await _avanza(db, "whatsapp", [id_fornitore], nuovo, errore)
+    if nuovo != "non_consegnato" or await _chat_non_arrivata(db, id_fornitore, errore):
+        return trovato
+    tipo = (await db.execute(
+        select(RegistroMessaggio.tipo).where(
+            RegistroMessaggio.canale == "whatsapp", RegistroMessaggio.id_fornitore == id_fornitore,
+        ).limit(1)
+    )).scalar_one_or_none()
+    return trovato and tipo != "risposta_chat"
+
+
+#: Gli avvisi che una cliente aspetta: se l'ultimo non arriva, va chiamata.
+AVVISI_CLIENTE = ("conferma", "promemoria", "rifiuto", "annullamento", "spostamento")
+_NON_ARRIVATO = ("errore", "non_consegnato")
+
+
+async def avvisi_non_arrivati(db: AsyncSession, appuntamenti: list[int]) -> dict[int, str]:
+    """Per ogni appuntamento il tipo dell'ultimo avviso, se non è arrivato né
+    per email né su WhatsApp. Chi non compare è a posto."""
+    if not appuntamenti:
+        return {}
+    R = RegistroMessaggio
+    righe = (await db.execute(
+        # L'ultimo tentativo per canale: uno riuscito dopo cancella il fallito.
+        select(R.appointment_id, R.tipo, R.stato, R.id)
+        .ext(distinct_on(R.appointment_id, R.tipo, R.canale))
+        .where(R.appointment_id.in_(appuntamenti), R.tipo.in_(AVVISI_CLIENTE))
+        .order_by(R.appointment_id, R.tipo, R.canale, R.id.desc())
+    )).all()
+    ultimi: dict[int, tuple[int, str]] = {}
+    for appuntamento, tipo, _, id_riga in righe:
+        ultimi[appuntamento] = max(ultimi.get(appuntamento, (0, "")), (id_riga, tipo))
+    arrivati = {(a, tipo) for a, tipo, stato, _ in righe if stato not in _NON_ARRIVATO}
+    return {a: tipo for a, (_, tipo) in ultimi.items() if (a, tipo) not in arrivati}
 
 
 # ── Stato di consegna (email, dal webhook di Brevo) ────────────────────

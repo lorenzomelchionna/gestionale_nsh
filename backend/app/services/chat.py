@@ -12,9 +12,10 @@ from typing import Optional
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import canale_assente, settings
 from app.models.chat import (
     ChatMessage, Conversation, MessageDirection, MessageStatus,
 )
@@ -116,8 +117,15 @@ async def get_or_create_conversation(
     )).scalar_one_or_none()
 
     if conv is None:
-        conv = Conversation(phone=phone, contact_name=contact_name)
-        db.add(conv)
+        # Due messaggi insieme da un numero nuovo: il secondo aspetta il primo
+        # e trova la sua conversazione, invece di fallire sul numero doppio.
+        await db.execute(
+            insert(Conversation).values(phone=phone, contact_name=contact_name)
+            .on_conflict_do_nothing(index_elements=[Conversation.phone])
+        )
+        conv = (await db.execute(
+            select(Conversation).where(Conversation.phone == phone)
+        )).scalar_one()
     elif contact_name and contact_name != conv.contact_name:
         # Il nome del profilo WhatsApp lo sceglie la persona e lo può cambiare:
         # vale l'ultimo. Prima si fissava al primo messaggio e non si
@@ -248,14 +256,20 @@ async def record_inbound(
     Returns None when the provider SID has already been seen: Twilio retries
     webhooks it considers failed, and a retry must not duplicate the message.
     """
-    if provider_sid:
-        existing = (await db.execute(
-            select(ChatMessage).where(ChatMessage.provider_sid == provider_sid)
-        )).scalar_one_or_none()
-        if existing:
-            return None
+    async def gia_visto() -> bool:
+        return bool(provider_sid) and (await db.execute(
+            select(ChatMessage.id).where(ChatMessage.provider_sid == provider_sid)
+        )).first() is not None
+
+    if await gia_visto():
+        return None
 
     conv = await get_or_create_conversation(db, from_phone, contact_name)
+    # Uno alla volta per conversazione: insieme, si perderebbero dei «non letti»
+    # e lo stesso messaggio ripetuto da Twilio passerebbe due volte.
+    await db.refresh(conv, with_for_update=True)
+    if await gia_visto():
+        return None
     now = datetime.now(timezone.utc)
 
     message = ChatMessage(
@@ -316,11 +330,11 @@ async def _dispatch_whatsapp(to_phone: str, body: str) -> Optional[str]:
     """Send via Twilio and return the provider message id."""
     if not (settings.TWILIO_ACCOUNT_SID and settings.TWILIO_AUTH_TOKEN
             and settings.TWILIO_WHATSAPP_FROM):
-        print(f"[WA STUB] To: {to_phone} | Message: {body}")
         await registra(
             canale="whatsapp", destinatario=normalise_phone(to_phone), stato="errore",
             testo=body, formato="testo_libero", errore="Twilio non configurato",
         )
+        canale_assente("WhatsApp")
         return None
 
     url = (

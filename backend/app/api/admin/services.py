@@ -10,6 +10,7 @@ from app.schemas.service import (
 )
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
+from app.utils.modifica import applica
 
 router = APIRouter(prefix="/services", tags=["Services"])
 
@@ -72,8 +73,7 @@ async def update_service(
     service = result.scalar_one_or_none()
     if not service:
         raise HTTPException(status_code=404, detail="Servizio non trovato")
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(service, field, value)
+    applica(service, payload.model_dump(exclude_unset=True))
 
     # Sul risultato del merge, non sul payload: una modifica parziale può
     # accorciare la durata lasciando la posa com'era, e la coppia diventa

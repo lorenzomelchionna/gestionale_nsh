@@ -149,12 +149,26 @@ _WEB_PUSH = re.compile(
 )
 
 
+# Un errore di PostgreSQL riporta la riga intera («Failing row contains (12,
+# Giulia, …)»): nome, nota, data di nascita. `hide_parameters` toglie i valori
+# della query, non questi. Può andare a capo, perché una nota va a capo: si
+# taglia fino a dove ricomincia il testo di SQLAlchemy o del traceback.
+_DETTAGLIO_SQL = re.compile(
+    r"(?s)\bDETAIL:\s.*?(?=\n(?:HINT|CONTEXT):|\n\[SQL:|\n\[parameters:|\n\(Background on this error"
+    r"|\n\n(?:The above exception|During handling)|\Z)"
+)
+# asyncpg, su un valore del tipo sbagliato, lo cita per intero.
+_VALORE_SQL = re.compile(r"(invalid input for query argument \$\d+: ).*")
+
+
 def ripulisci_testo(testo: str) -> str:
     """Un testo senza segreti e con email e telefoni mascherati.
 
     Lo usano il filtro dei log, il formatter per i traceback e Sentry
     (`app/osservabilita.py`): stesse regole ovunque un testo esca.
     """
+    testo = _DETTAGLIO_SQL.sub(f"DETAIL: {SOSTITUTO}", testo)
+    testo = _VALORE_SQL.sub(lambda m: f"{m.group(1)}{SOSTITUTO}", testo)
     testo = _JWT.sub(SOSTITUTO, testo)
     testo = _BEARER.sub(SOSTITUTO, testo)
     testo = _EXPO.sub(SOSTITUTO, testo)
@@ -165,7 +179,15 @@ def ripulisci_testo(testo: str) -> str:
 
 
 def _ripulisci(valore: Any) -> Any:
-    return ripulisci_testo(valore) if isinstance(valore, str) else valore
+    if isinstance(valore, str):
+        return ripulisci_testo(valore)
+    # Celery mette gli argomenti del compito in un dizionario: un avviso allo
+    # staff da ritentare porta con sé gli indirizzi rimasti senza.
+    if isinstance(valore, dict):
+        return {k: _ripulisci(v) for k, v in valore.items()}
+    if isinstance(valore, list):
+        return [_ripulisci(v) for v in valore]
+    return valore
 
 
 class FiltroSegreti(logging.Filter):

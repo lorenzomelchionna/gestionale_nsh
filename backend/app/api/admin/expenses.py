@@ -9,6 +9,7 @@ from app.models.user import User
 from app.schemas.expense import ExpenseCreate, ExpenseUpdate, ExpenseOut
 from app.schemas.common import PaginatedResponse
 from app.dependencies import require_admin
+from app.utils.modifica import applica
 
 router = APIRouter(prefix="/expenses", tags=["Expenses"])
 
@@ -62,8 +63,7 @@ async def update_expense(
     expense = result.scalar_one_or_none()
     if not expense:
         raise HTTPException(status_code=404, detail="Spesa non trovata")
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(expense, field, value)
+    applica(expense, payload.model_dump(exclude_unset=True))
     await db.flush()
     return ExpenseOut.model_validate(expense)
 

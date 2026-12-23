@@ -18,6 +18,7 @@ from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
 from app.services.availability import OCCUPANO
 from app.utils.tempo import ora_salone
+from app.utils.modifica import applica
 
 router = APIRouter(prefix="/collaborators", tags=["Collaborators"])
 
@@ -181,8 +182,7 @@ async def update_collaborator(
         if avviso is not None:
             return avviso
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(collab, field, value)
+    applica(collab, payload.model_dump(exclude_unset=True))
     await db.flush()
     return _build_out(collab)
 

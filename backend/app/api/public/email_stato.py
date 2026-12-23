@@ -14,6 +14,7 @@ Il segreto sta nell'header e non nell'URL di proposito: un URL finisce nei
 log di accesso e nella cronologia, l'header `Authorization` è oscurato dal
 filtro dei log (`FiltroSegreti`).
 """
+import asyncio
 import hmac
 import json
 import logging
@@ -36,6 +37,9 @@ log = logging.getLogger("nsh.email")
 # elenco più lungo si tronca invece di rifiutarlo (Brevo ritenterebbe tutto).
 MAX_CORPO_BYTES = 256 * 1024
 MAX_EVENTI = 200
+
+# Quanto si aspetta la riga del registro, in secondi.
+ATTESA_SALVATAGGIO = 2.0
 
 
 def _autorizzato(request: Request) -> bool:
@@ -94,8 +98,13 @@ async def email_stato(
         log.warning("webhook Brevo troncato", extra={"eventi": len(eventi), "tenuti": MAX_EVENTI})
         eventi = eventi[:MAX_EVENTI]
 
-    for e in eventi:
-        await aggiorna_stato_email(db, e)
+    mancanti = [e for e in eventi if await aggiorna_stato_email(db, e) is False]
+    if mancanti:
+        # L'esito può arrivare prima che chi ha mandato abbia finito di
+        # scrivere la riga del registro: si guarda un'altra volta.
+        await asyncio.sleep(ATTESA_SALVATAGGIO)
+        for e in mancanti:
+            await aggiorna_stato_email(db, e)
     # 204 anche per un messaggio che non conosciamo o un evento che
     # ignoriamo (aperture, clic): Brevo ritenta sugli errori, e quelli non
     # diventeranno mai noti.

@@ -323,7 +323,34 @@ async def notify_staff_client_cancellation(
     return sent
 
 
-async def notify_birthday(db: AsyncSession, client) -> None:
+async def notify_waitlist(db: AsyncSession, iscrizione, testo: str = "") -> list[str]:
+    """Si è liberato un posto per chi aspettava. Dice su quali canali è partito.
+
+    Su WhatsApp solo se la cliente ha scritto da meno di 24 ore: un template
+    per questo non c'è, e fuori dalla finestra il testo libero non arriva.
+    """
+    client, via = iscrizione.client, []
+    servizio = iscrizione.service.name
+    with invio("lista_attesa", client_id=client.id):
+        if client.email:
+            try:
+                await email_util.send_waitlist_email(client, servizio, testo)
+                via.append("email")
+            except Exception:
+                _fallita("lista_attesa", "email", id_cliente=client.id)
+        if client.phone and _wa_enabled(await _get_config(db)) and await finestra_aperta(db, client.phone):
+            try:
+                await wa_util.send_custom_message_wa(client, " ".join(filter(None, [
+                    f"Si è liberato un posto per {servizio}.", testo,
+                    "Prenota dal sito o rispondi qui. New Style Hair",
+                ])))
+                via.append("whatsapp")
+            except Exception:
+                _fallita("lista_attesa", "whatsapp", id_cliente=client.id)
+    return via
+
+
+async def notify_birthday(db: AsyncSession, client) -> bool:
     """Auguri di compleanno, **solo per email**.
 
     WhatsApp è stato tolto di proposito, e non per un limite tecnico.
@@ -336,13 +363,18 @@ async def notify_birthday(db: AsyncSession, client) -> None:
     riorganizza la giornata per un augurio.
 
     L'augurio per email parte lo stesso e non costa niente.
+
+    Vero se è partito: è ciò che fa saltare la cliente al giro dopo.
     """
-    if client.email:
-        try:
-            with invio("compleanno", client_id=client.id):
-                await email_util.send_birthday_greeting(client)
-        except Exception:
-            _fallita("compleanno", "email", id_cliente=client.id)
+    if not client.email:
+        return False
+    try:
+        with invio("compleanno", client_id=client.id):
+            await email_util.send_birthday_greeting(client)
+        return True
+    except Exception:
+        _fallita("compleanno", "email", id_cliente=client.id)
+        return False
 
 
 async def notify_password_reset(

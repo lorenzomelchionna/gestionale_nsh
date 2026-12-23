@@ -5,12 +5,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from app.database import get_db
 from app.models.appointment import Appointment
+from app.models.client import Client
 from app.models.payment import Payment, PaymentType, incassi_validi
 from app.models.user import User
 from app.schemas.payment import PaymentCreate, PaymentOut, PaymentReverse
 from app.schemas.common import PaginatedResponse
 from app.dependencies import require_admin
 from app.utils.tempo import istante_da_ingresso
+from app.services import operazioni
+from app.services.operazioni import CodiceOperazione
 from app.services.vendite import collega, rimetti_a_magazzino, scala_venduti
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
@@ -56,6 +59,7 @@ async def create_payment(
     payload: PaymentCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
+    codice: CodiceOperazione = None,
 ):
     """Un incasso registrato a mano in Cassa.
 
@@ -64,6 +68,11 @@ async def create_payment(
     si registra nemmeno l'incasso. La nota dice cosa è stato venduto, prima
     di quella eventualmente scritta.
     """
+    fatto = await operazioni.gia_fatta(db, codice, current_user.id, "incasso")
+    if fatto is not None:
+        return PaymentOut.model_validate(await db.get_one(Payment, fatto))
+    if payload.client_id is not None and await db.get(Client, payload.client_id) is None:
+        raise HTTPException(status_code=400, detail="Cliente non trovata")
     if payload.appointment_id is not None:
         await _controlla_visita(db, payload)
     dati = payload.model_dump(exclude={"products"})
@@ -80,6 +89,7 @@ async def create_payment(
     await collega(db, payment, movimenti)
     await db.flush()
     await db.refresh(payment)
+    await operazioni.ricorda(db, codice, payment.id)
     return PaymentOut.model_validate(payment)
 
 

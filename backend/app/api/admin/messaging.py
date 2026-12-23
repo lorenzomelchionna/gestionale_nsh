@@ -1,6 +1,6 @@
 """Admin messaging: send custom messages to filtered subsets of clients."""
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.dependencies import require_admin
 from app.models.client import Client, scheda_in_uso
-from app.models.appointment import Appointment
+from app.models.appointment import Appointment, AppointmentStatus
 from app.models.booking_config import BookingConfig
 from app.models.invio_massa import InvioMassa
 from app.models.payment import Payment
@@ -115,18 +115,17 @@ async def _resolve_recipients(db: AsyncSession, f: MessageFilter) -> list[Client
         return list(result.scalars().all())
 
     if f.type == "inactive":
-        days = f.inactive_days or 90
-        from datetime import datetime, timedelta, timezone
-        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        # Clients whose last appointment is older than cutoff (or have none)
-        active_ids_subq = (
-            select(Appointment.client_id)
-            .where(Appointment.start_time >= cutoff)
-            .distinct()
+        cutoff = datetime.now(timezone.utc) - timedelta(days=f.inactive_days or 90)
+        # Uno annullato o rifiutato non è una visita: chi non viene da un anno
+        # resta inattiva anche se dieci giorni fa ha prenotato e disdetto.
+        visite = select(Appointment.client_id).where(
+            Appointment.status.not_in([AppointmentStatus.cancelled, AppointmentStatus.rejected])
         )
-        result = await db.execute(
-            base.where(Client.id.not_in(active_ids_subq))
-        )
+        result = await db.execute(base.where(
+            Client.id.not_in(visite.where(Appointment.start_time >= cutoff)),
+            # Mai venuta, e segnata da poco: «ci manchi» non ha senso.
+            or_(Client.created_at < cutoff, Client.id.in_(visite)),
+        ))
         return list(result.scalars().all())
 
     if f.type == "birthday_month":

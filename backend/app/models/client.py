@@ -73,6 +73,10 @@ class Client(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
+    # L'anno degli ultimi auguri di compleanno: il secondo giro della giornata
+    # non deve ripeterli.
+    auguri_anno: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
     # Link to online account (optional – walk-in clients won't have one)
     account_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("client_accounts.id", ondelete="SET NULL"), nullable=True

@@ -48,6 +48,7 @@ TIPI: dict[str, str] = {
     "annullamento": "Appuntamento annullato dal salone",
     "spostamento": "Appuntamento spostato",
     "proposta": "Altro orario proposto",
+    "lista_attesa": "Posto libero (lista d'attesa)",
     "compleanno": "Auguri di compleanno",
     "messaggio_manuale": "Messaggio dalla pagina Messaggi",
     "risposta_chat": "Risposta in chat",
@@ -68,7 +69,7 @@ TIPI: dict[str, str] = {
 #: qualcuno non decide che è sicuro.
 TIPI_CON_TESTO = frozenset({
     "conferma", "promemoria", "rifiuto", "annullamento", "spostamento", "proposta",
-    "compleanno", "messaggio_manuale", "risposta_chat",
+    "lista_attesa", "compleanno", "messaggio_manuale", "risposta_chat",
     "avviso_nuova_prenotazione", "avviso_modifica", "avviso_annullamento",
 })
 
@@ -297,15 +298,18 @@ def _ids_brevo(message_id: str) -> list[str]:
     return [nudo, f"<{nudo}>"]
 
 
-async def aggiorna_stato_email(db: AsyncSession, evento: dict) -> bool:
-    """Stato di un'email, da un evento del webhook transazionale di Brevo."""
+async def aggiorna_stato_email(db: AsyncSession, evento: dict) -> Optional[bool]:
+    """Stato di un'email, da un evento del webhook transazionale di Brevo.
+
+    `None` per un evento che non ci interessa; `False` se l'email non è nel
+    registro, che può voler dire «non ancora» (vedi la rotta)."""
     if not isinstance(evento, dict):
-        return False
+        return None
     nome = str(evento.get("event") or "").lower()
     message_id = evento.get("message-id")
     nuovo = _DA_BREVO.get(nome)
     if not nuovo or not isinstance(message_id, str) or not message_id.strip():
-        return False
+        return None
     errore = None
     if nuovo == "non_consegnato":
         errore = _MOTIVI_BREVO[nome]

@@ -199,7 +199,7 @@ class Agenda:
 
 async def carica_agenda(
     db: AsyncSession, collaborator_id: int, dal: date, al: date,
-    exclude_appointment_id: Optional[int] = None,
+    escludi: Sequence[int] = (),
 ) -> Agenda:
     cfg = (await db.execute(select(BookingConfig).limit(1))).scalar_one_or_none()
     straordinari = (await db.execute(
@@ -244,7 +244,7 @@ async def carica_agenda(
             # `<` e non `<=`: la mezzanotte del giorno dopo gli appartiene già.
             Appointment.start_time < istante(al + timedelta(days=1), time.min),
             Appointment.status.in_(OCCUPANO),
-            Appointment.id != exclude_appointment_id if exclude_appointment_id else True,
+            Appointment.id.not_in(escludi),
         )
     )).scalars().all()
     return Agenda(cfg, straordinari, turni, assenze, appuntamenti)
@@ -365,12 +365,12 @@ async def get_available_slots(
     collaborator_id: int,
     target_date: date,
     duration_slots: int,
-    exclude_appointment_id: Optional[int] = None,
+    escludi: Sequence[int] = (),
     busy_offsets: Optional[Sequence[int]] = None,
     chiusura: Optional[time] = None,
 ) -> List[datetime]:
     """Gli orari liberi di un giorno solo: vedi `slot_liberi`."""
     agenda = await carica_agenda(
-        db, collaborator_id, target_date, target_date, exclude_appointment_id
+        db, collaborator_id, target_date, target_date, escludi
     )
     return slot_liberi(agenda, target_date, duration_slots, busy_offsets, chiusura)

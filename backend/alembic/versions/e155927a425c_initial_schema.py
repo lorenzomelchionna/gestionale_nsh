@@ -254,3 +254,9 @@ def downgrade() -> None:
     op.drop_table('client_accounts')
     op.drop_table('booking_config')
     # ### end Alembic commands ###
+    # Le tabelle se ne vanno, i tipi no: risalendo, «type already exists».
+    for tipo in (
+        'absencetype', 'appointmentorigin', 'appointmentstatus', 'communicationstatus',
+        'communicationtype', 'movementtype', 'paymentmethod', 'paymenttype', 'userrole',
+    ):
+        sa.Enum(name=tipo).drop(op.get_bind(), checkfirst=True)

@@ -53,10 +53,17 @@ function rapporto() {
 
 const ignorati = esclusioni()
 const dati = rapporto()
+
+// Se il registro npm non risponde il JSON c'è lo stesso, con un errore dentro:
+// letto come un rapporto, sarebbe «nessuna vulnerabilità» e la spunta verde.
+if (dati.error || !dati.vulnerabilities) {
+  console.error('Controllo NON eseguito: ' + (dati.error?.summary || dati.message || 'risposta senza rapporto'))
+  process.exit(1)
+}
 const rimasti = []
 const taciuti = []
 
-for (const [nome, voce] of Object.entries(dati.vulnerabilities ?? {})) {
+for (const [nome, voce] of Object.entries(dati.vulnerabilities)) {
   if (!SOGLIA.includes(voce.severity)) continue
 
   for (const via of voce.via) {

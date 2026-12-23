@@ -21,11 +21,11 @@ from app.models.waitlist import WaitlistEntry, WaitlistStatus
 from app.schemas.service import ServiceOut
 from app.schemas.collaborator import CollaboratorOut, CollaboratorScheduleOut
 from app.schemas.appointment import AppointmentCreate, PortalAppointmentOut
-from app.schemas.waitlist import WaitlistCreate, WaitlistOut
+from app.schemas.waitlist import WaitlistCreate, WaitlistOutWithNames
 from app.schemas.common import MessageResponse
 from app.dependencies import bearer_facoltativo, get_current_client, get_client_facoltativo
 from app.rate_limit import limiter
-from app.services import modifiche
+from app.services import lista_attesa, modifiche
 from app.utils.tempo import istante, oggi_salone, ora_salone
 from app.services.availability import (
     CHIUSURA_PORTALE, MINUTI_SLOT, blocca_agenda, busy_slot_offsets, carica_agenda,
@@ -326,7 +326,7 @@ async def public_availability(
     escluso = await _da_sostituire(db, credenziali, sostituisce)
     slots = await get_available_slots(
         db, collaborator_id, target_date, sum(s.duration_slots for s in services),
-        exclude_appointment_id=escluso,
+        escludi=[escluso] if escluso else [],
         busy_offsets=busy_slot_offsets(services), chiusura=CHIUSURA_PORTALE,
     )
     return [s.isoformat() for s in slots]
@@ -380,7 +380,7 @@ async def public_availability_calendar(
     aperti = [g for g in giorni if oggi <= g <= ultimo]
     liberi: dict[date, int] = {}
     if aperti:
-        agenda = await carica_agenda(db, collaborator_id, aperti[0], aperti[-1], escluso)
+        agenda = await carica_agenda(db, collaborator_id, aperti[0], aperti[-1], [escluso] if escluso else [])
         liberi = {
             g: len(slot_liberi(agenda, g, durata, posa, CHIUSURA_PORTALE)) for g in aperti
         }
@@ -475,7 +475,7 @@ async def valida_prenotazione(
     # che il portale non mostra resterebbe prenotabile con una chiamata a mano.
     slots = await get_available_slots(
         db, collaborator_id, start.date(), duration_slots,
-        exclude_appointment_id=exclude_appointment_id,
+        escludi=[exclude_appointment_id] if exclude_appointment_id else [],
         busy_offsets=busy_slot_offsets(services), chiusura=CHIUSURA_PORTALE,
     )
     if start not in slots:
@@ -784,7 +784,7 @@ async def accept_alternative(
     return MessageResponse(message="Proposta accettata")
 
 
-@router.post("/waitlist", response_model=WaitlistOut, status_code=status.HTTP_201_CREATED)
+@router.post("/waitlist", response_model=WaitlistOutWithNames, status_code=status.HTTP_201_CREATED)
 async def join_waitlist(
     payload: WaitlistCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -801,35 +801,22 @@ async def join_waitlist(
 
     if payload.collaborator_id:
         collab = await db.get(Collaborator, payload.collaborator_id)
-        if not collab or not collab.is_active:
+        if not collab or not collab.is_active or not collab.visible_online:
             raise HTTPException(status_code=404, detail="Collaboratore non trovato")
 
-    # Evita duplicati attivi per stesso cliente+servizio
-    existing = await db.execute(
-        select(WaitlistEntry).where(
-            WaitlistEntry.client_id == client.id,
-            WaitlistEntry.service_id == payload.service_id,
-            WaitlistEntry.status.in_([WaitlistStatus.waiting, WaitlistStatus.notified]),
-        )
-    )
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Sei già in lista d'attesa per questo servizio")
-
-    entry = WaitlistEntry(
-        client_id=client.id,
-        service_id=payload.service_id,
-        collaborator_id=payload.collaborator_id,
-        preferred_date=payload.preferred_date,
-        notes=payload.notes,
-        status=WaitlistStatus.waiting,
-    )
-    db.add(entry)
-    await db.flush()
-    await db.refresh(entry)
-    return WaitlistOut.model_validate(entry)
+    return _per_lei(await lista_attesa.iscrivi(
+        db, client_id=client.id, **payload.model_dump(),
+        doppione="Sei già in lista d'attesa per questo servizio",
+    ))
 
 
-@router.get("/waitlist", response_model=List[WaitlistOut])
+def _per_lei(e: WaitlistEntry) -> WaitlistOutWithNames:
+    out = WaitlistOutWithNames.da(e)
+    out.client_phone = None
+    return out
+
+
+@router.get("/waitlist", response_model=List[WaitlistOutWithNames])
 async def my_waitlist(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_account: Annotated[ClientAccount, Depends(get_current_client)],
@@ -841,10 +828,14 @@ async def my_waitlist(
 
     result = await db.execute(
         select(WaitlistEntry)
+        .options(
+            selectinload(WaitlistEntry.client), selectinload(WaitlistEntry.service),
+            selectinload(WaitlistEntry.collaborator),
+        )
         .where(WaitlistEntry.client_id == client.id)
         .order_by(WaitlistEntry.created_at.desc())
     )
-    return [WaitlistOut.model_validate(e) for e in result.scalars().all()]
+    return [_per_lei(e) for e in result.scalars().all()]
 
 
 @router.delete("/waitlist/{entry_id}", response_model=MessageResponse)

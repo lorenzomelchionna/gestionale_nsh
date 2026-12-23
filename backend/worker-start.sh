@@ -18,6 +18,10 @@
 # timeouts) and no recycling of the child after N tasks
 # (--max-tasks-per-child, which solo ignores). Memory is watched on Railway
 # after the change; if it grows over the days, back to prefork.
+#
+# --schedule: beat ci scrive a che punto è, e l'utente senza privilegi del
+# container non può farlo nella cartella dell'applicazione.
 exec celery -A app.tasks.celery_app worker --beat \
     --pool=solo \
+    --schedule=/tmp/celerybeat-schedule \
     --loglevel=info

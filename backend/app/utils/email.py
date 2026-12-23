@@ -535,6 +535,20 @@ async def send_moved_email(appointment, prima) -> None:
     """, allegati=allegati)
 
 
+async def send_waitlist_email(client, servizio: str, testo: str = "") -> None:
+    """Si è liberato un posto per un servizio che la cliente aspettava."""
+    aggiunta = f"<p>{esc(testo)}</p>" if testo else ""
+    url = f"{settings.FRONTEND_URL.rstrip('/')}/booking"
+    await send_email(client.email, f"Si è liberato un posto per {servizio} – New Style Hair", f"""
+    <h2>New Style Hair</h2>
+    <p>Ciao {esc(client.first_name)},</p>
+    <p>ti eri messa in lista d'attesa per <strong>{esc(servizio)}</strong>: si è liberato un posto.</p>
+    {aggiunta}
+    <p>Prenota da <a href="{esc(url)}">{esc(url)}</a> o chiama il salone. Il posto non è
+       riservato: vale per chi prenota prima.</p>
+    """)
+
+
 async def send_verification_code_email(
     to_email: str, code: str, ttl_minutes: int
 ) -> None:

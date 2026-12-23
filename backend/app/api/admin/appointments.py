@@ -22,7 +22,8 @@ from app.schemas.appointment import (
 )
 from app.models.payment import Payment, PaymentMethod, PaymentType, incassi_validi
 from app.services.vendite import collega, scala_venduti
-from app.services import modifiche
+from app.services import lista_attesa, modifiche, operazioni
+from app.services.operazioni import CodiceOperazione
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
 from app.utils.notifications import avvisi_su_whatsapp
@@ -336,7 +337,11 @@ async def create_appointment(
     current_user: Annotated[User, Depends(get_current_user)],
     forza_chiusura: ForzaChiusura = False,
     controlla_sovrapposizioni: ControllaSovrapposizioni = False,
+    codice: CodiceOperazione = None,
 ):
+    fatto = await operazioni.gia_fatta(db, codice, current_user.id, "appuntamento")
+    if fatto is not None:
+        return await _risposta(db, await _load_appointment(db, fatto))
     inizio, fine = _in_ordine(payload.start_time, payload.end_time)
     if await db.get(Client, payload.client_id) is None:
         raise HTTPException(status_code=400, detail="Cliente non trovata")
@@ -349,6 +354,9 @@ async def create_appointment(
         services, [], controlla_sovrapposizioni,
     )
     if conflitto is not None:
+        # Non è un errore per chi gestisce la transazione, ma il codice non va
+        # tenuto: chi insiste lo rimanda.
+        await db.rollback()
         return conflitto
 
     appt = Appointment(
@@ -373,6 +381,8 @@ async def create_appointment(
     # appointment from its own transaction, so an id queued while this one is
     # still open points at a row it cannot see — and the client's confirmation
     # is dropped in silence.
+    await lista_attesa.soddisfa(db, appt.client_id, payload.service_ids)
+    await operazioni.ricorda(db, codice, appt.id)
     await db.commit()
     dopo.add_task(_trigger_booking_confirmation, appt.id)
 
@@ -505,6 +515,7 @@ async def confirm_appointment(
     # Una richiesta di modifica della cliente: confermarla annulla
     # l'appuntamento che sostituisce, nella stessa transazione.
     await modifiche.applica_sostituzione(db, a)
+    await lista_attesa.soddisfa(db, a.client_id, [s.service_id for s in a.appointment_services])
     # The row already exists here, so the worker would find it — but with the
     # old status. Committing first also means a request that fails afterwards
     # cannot leave the client holding a confirmation for an appointment that

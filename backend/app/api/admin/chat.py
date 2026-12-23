@@ -9,13 +9,15 @@ from typing import Annotated, List, Optional
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.dependencies import get_current_user, require_admin
 from app.models.chat import ChatMessage, Conversation, MessageDirection
+from app.models.registro_messaggi import RegistroMessaggio
 from app.models.user import User
 from app.schemas.chat import (
     ChatMessageOut, CollegaScheda, ConversationDetail, ConversationOut, NonLettiOut,
@@ -40,10 +42,14 @@ TIPI_DA_MOSTRARE = ("image/jpeg", "image/png", "image/webp", "image/gif", "appli
 FAMIGLIE_DA_MOSTRARE = ("audio/", "video/")
 
 
-def _decorate(conv: Conversation, include_messages: bool = False) -> ConversationOut:
+# Quanti messaggi manda una conversazione aperta, che la pagina rilegge ogni
+# pochi secondi. I più vecchi si chiedono con `prima_di`.
+MESSAGGI_PER_VOLTA = 100
+
+
+def _decorate(conv: Conversation, ultimo: Optional[ChatMessage] = None) -> ConversationOut:
     """Fill the display-only fields the UI needs but the table does not store."""
-    schema = ConversationDetail if include_messages else ConversationOut
-    out = schema.model_validate(conv)
+    out = ConversationOut.model_validate(conv)
 
     if conv.client:
         out.display_name = f"{conv.client.first_name} {conv.client.last_name}".strip()
@@ -53,12 +59,11 @@ def _decorate(conv: Conversation, include_messages: bool = False) -> Conversatio
     out.can_reply_freely = can_reply_freely(conv)
     out.window_expires_at = window_expires_at(conv)
 
-    if include_messages:
-        out.messages = [ChatMessageOut.model_validate(m) for m in conv.messages]
-    elif conv.messages:
-        last = conv.messages[-1]
-        prefix = "" if last.direction == MessageDirection.inbound else "Tu: "
-        testo = last.body or (etichetta_allegato(last.media[0]["content_type"]) if last.media else "")
+    if ultimo is not None:
+        prefix = "" if ultimo.direction == MessageDirection.inbound else "Tu: "
+        testo = ultimo.body or (
+            etichetta_allegato(ultimo.media[0]["content_type"]) if ultimo.media else ""
+        )
         out.last_message_preview = f"{prefix}{testo[:80]}"
 
     return out
@@ -67,7 +72,7 @@ def _decorate(conv: Conversation, include_messages: bool = False) -> Conversatio
 async def _load(db: AsyncSession, conversation_id: int) -> Conversation:
     conv = (await db.execute(
         select(Conversation)
-        .options(selectinload(Conversation.client), selectinload(Conversation.messages))
+        .options(selectinload(Conversation.client))
         .where(Conversation.id == conversation_id)
     )).scalar_one_or_none()
     if not conv:
@@ -83,11 +88,24 @@ async def list_conversations(
 ):
     result = await db.execute(
         select(Conversation)
-        .options(selectinload(Conversation.client), selectinload(Conversation.messages))
+        .options(selectinload(Conversation.client))
         .where(Conversation.is_archived == archived)
         .order_by(Conversation.last_message_at.desc().nullslast())
     )
-    return [_decorate(c) for c in result.scalars().all()]
+    conversazioni = result.scalars().all()
+    ultimi = await _ultimi_messaggi(db, [c.id for c in conversazioni])
+    return [_decorate(c, ultimi.get(c.id)) for c in conversazioni]
+
+
+async def _ultimi_messaggi(db: AsyncSession, ids: List[int]) -> dict[int, ChatMessage]:
+    """L'ultimo messaggio di ogni conversazione, e solo quello."""
+    righe = await db.execute(
+        select(ChatMessage)
+        .ext(distinct_on(ChatMessage.conversation_id))
+        .where(ChatMessage.conversation_id.in_(ids))
+        .order_by(ChatMessage.conversation_id, ChatMessage.id.desc())
+    )
+    return {m.conversation_id: m for m in righe.scalars()}
 
 
 @router.get("/unread-count", response_model=NonLettiOut)
@@ -164,15 +182,28 @@ async def get_conversation(
     conversation_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
+    prima_di: Optional[int] = Query(None, description="Solo i messaggi con id minore: i più vecchi"),
 ):
     conv = await _load(db, conversation_id)
     # Opening the thread is what marks it read.
     await mark_read(db, conv)
-    return await _dettaglio(db, conv)
+    return await _dettaglio(db, conv, prima_di)
 
 
-async def _dettaglio(db: AsyncSession, conv: Conversation) -> ConversationDetail:
-    out = _decorate(conv, include_messages=True)
+async def _dettaglio(
+    db: AsyncSession, conv: Conversation, prima_di: Optional[int] = None,
+) -> ConversationDetail:
+    q = select(ChatMessage).where(ChatMessage.conversation_id == conv.id)
+    if prima_di is not None:
+        q = q.where(ChatMessage.id < prima_di)
+    righe = (await db.execute(
+        q.order_by(ChatMessage.id.desc()).limit(MESSAGGI_PER_VOLTA + 1)
+    )).scalars().all()
+    out = ConversationDetail(**_decorate(conv).model_dump())
+    out.altri_messaggi = len(righe) > MESSAGGI_PER_VOLTA
+    out.messages = [
+        ChatMessageOut.model_validate(m) for m in reversed(righe[:MESSAGGI_PER_VOLTA])
+    ]
     out.schede_stesso_numero = [
         SchedaStessoNumero(id=c.id, nome=f"{c.first_name} {c.last_name}".strip())
         for c in await schede_del_numero(db, conv.phone)
@@ -235,7 +266,7 @@ async def set_archived(
     conv = await _load(db, conversation_id)
     conv.is_archived = archived
     await db.flush()
-    return _decorate(conv)
+    return _decorate(conv, (await _ultimi_messaggi(db, [conv.id])).get(conv.id))
 
 
 @router.get("/messages/{message_id}/media/{index}")
@@ -290,9 +321,16 @@ async def delete_conversation(
     registro, e se la persona riscrive nasce una conversazione nuova.
     """
     conv = await _load(db, conversation_id)
-    await db.delete(conv)
-    await db.flush()
+    messaggi = await db.execute(
+        delete(ChatMessage).where(ChatMessage.conversation_id == conversation_id)
+    )
+    # Le risposte scritte in chat stanno anche nel registro dei messaggi, col
+    # testo: «cancella la chat» vuol dire anche quelle.
+    await db.execute(delete(RegistroMessaggio).where(
+        RegistroMessaggio.tipo == "risposta_chat", RegistroMessaggio.destinatario == conv.phone,
+    ))
+    await db.execute(delete(Conversation).where(Conversation.id == conversation_id))
     log.info(
         "conversazione WhatsApp cancellata",
-        extra={"id_conversazione": conversation_id, "messaggi": len(conv.messages)},
+        extra={"id_conversazione": conversation_id, "messaggi": messaggi.rowcount},
     )

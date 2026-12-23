@@ -72,7 +72,11 @@ const STATO_TWILIO = `${API_PUBBLICA}/api/public/whatsapp/stato`;
 // il link nell'evento del calendario) puntavano lì invece che a www.
 //
 // Notifiche dell'app (2026-12-21): `EXPO_ACCESS_TOKEN` solo sul worker, che è
-// chi le manda: `preserve()`.
+// chi le manda: `preserve()`. Lo stesso per `VAPID_PRIVATE_KEY`, che firma
+// quelle degli iPhone; la metà pubblica sta sul backend, che la dà all'app.
+// Sul backend anche `APP_VERSIONE_MINIMA` e `APP_MANUTENZIONE`, che fermano le
+// app vecchie o tutte: di solito vuote. Scritte qui dal 2026-12-23: messe a
+// mano dal sito di Railway, l'apply le avrebbe cancellate.
 //
 // Battito (2026-11-23): `HEARTBEAT_URL` solo sul worker, che lo chiama a ogni
 // giro dei promemoria (`app/battito.py`). Chi ha l'URL può battere al posto
@@ -98,7 +102,7 @@ export default defineRailway(() => {
     // mai quello di Railway, così il server può cambiare casa.
     domains: ["api.newstylehair.it"],
     networking: { privateNetworkEndpoint: "gestionalensh" },
-    env: { ACCESS_TOKEN_EXPIRE_MINUTES: preserve(), ADMIN_EMAIL: preserve(), ALGORITHM: preserve(), APP_ENV: preserve(), BREVO_API_KEY: preserve(), BREVO_WEBHOOK_TOKEN: preserve(), DATABASE_URL: Postgres.env.DATABASE_URL, EMAILS_FROM_EMAIL: MITTENTE, EMAILS_FROM_NAME: preserve(), FRONTEND_URL: preserve(), REDIS_URL: Redis.env.REDIS_URL, REFRESH_TOKEN_EXPIRE_DAYS: preserve(), SECRET_KEY: preserve(), SEED_DEMO: preserve(), SMTP_HOST: preserve(), SMTP_PASSWORD: preserve(), SMTP_PORT: preserve(), SMTP_USER: preserve(), TWILIO_ACCOUNT_SID: preserve(), TWILIO_AUTH_TOKEN: preserve(), TWILIO_TEMPLATE_CONFERMA: preserve(), TWILIO_TEMPLATE_PROMEMORIA: preserve(), TWILIO_TEMPLATE_ANNULLAMENTO: preserve(), TWILIO_TEMPLATE_MODIFICA_RIFIUTATA: preserve(), TWILIO_TEMPLATE_RIFIUTO: preserve(), TWILIO_TEMPLATE_SPOSTAMENTO: preserve(), TWILIO_TEMPLATE_VERIFICA: preserve(), TWILIO_WHATSAPP_FROM: preserve(), TWILIO_STATUS_CALLBACK_URL: STATO_TWILIO, SENTRY_DSN: preserve(), API_URL: API_PUBBLICA },
+    env: { ACCESS_TOKEN_EXPIRE_MINUTES: preserve(), ADMIN_EMAIL: preserve(), ALGORITHM: preserve(), APP_ENV: preserve(), BREVO_API_KEY: preserve(), BREVO_WEBHOOK_TOKEN: preserve(), DATABASE_URL: Postgres.env.DATABASE_URL, EMAILS_FROM_EMAIL: MITTENTE, EMAILS_FROM_NAME: preserve(), FRONTEND_URL: preserve(), REDIS_URL: Redis.env.REDIS_URL, REFRESH_TOKEN_EXPIRE_DAYS: preserve(), SECRET_KEY: preserve(), SEED_DEMO: preserve(), SMTP_HOST: preserve(), SMTP_PASSWORD: preserve(), SMTP_PORT: preserve(), SMTP_USER: preserve(), TWILIO_ACCOUNT_SID: preserve(), TWILIO_AUTH_TOKEN: preserve(), TWILIO_TEMPLATE_CONFERMA: preserve(), TWILIO_TEMPLATE_PROMEMORIA: preserve(), TWILIO_TEMPLATE_ANNULLAMENTO: preserve(), TWILIO_TEMPLATE_MODIFICA_RIFIUTATA: preserve(), TWILIO_TEMPLATE_RIFIUTO: preserve(), TWILIO_TEMPLATE_SPOSTAMENTO: preserve(), TWILIO_TEMPLATE_VERIFICA: preserve(), TWILIO_WHATSAPP_FROM: preserve(), TWILIO_STATUS_CALLBACK_URL: STATO_TWILIO, SENTRY_DSN: preserve(), API_URL: API_PUBBLICA, VAPID_PUBLIC_KEY: preserve(), APP_VERSIONE_MINIMA: preserve(), APP_MANUTENZIONE: preserve() },
   });
   // Dopo il backend perché ne legge la `SECRET_KEY` per riferimento
   // (2026-11-10): il worker non firma niente, ma per avviarsi ne vuole una
@@ -110,7 +114,7 @@ export default defineRailway(() => {
     replicas: { "europe-west4-drams3a": 1 },
     deploy: { restartPolicyMaxRetries: 3 },
     networking: { privateNetworkEndpoint: "celery-worker" },
-    env: { ACCESS_TOKEN_EXPIRE_MINUTES: preserve(), ALGORITHM: preserve(), APP_ENV: preserve(), BREVO_API_KEY: backend.env.BREVO_API_KEY, DATABASE_URL: Postgres.env.DATABASE_URL, EMAILS_FROM_EMAIL: MITTENTE, EMAILS_FROM_NAME: preserve(), FRONTEND_URL: backend.env.FRONTEND_URL, REDIS_URL: Redis.env.REDIS_URL, REFRESH_TOKEN_EXPIRE_DAYS: preserve(), SECRET_KEY: backend.env.SECRET_KEY, SEED_DEMO: preserve(), SMTP_HOST: preserve(), SMTP_PASSWORD: preserve(), SMTP_PORT: preserve(), SMTP_USER: preserve(), TWILIO_ACCOUNT_SID: preserve(), TWILIO_AUTH_TOKEN: preserve(), TWILIO_TEMPLATE_CONFERMA: preserve(), TWILIO_TEMPLATE_PROMEMORIA: preserve(), TWILIO_TEMPLATE_ANNULLAMENTO: preserve(), TWILIO_TEMPLATE_MODIFICA_RIFIUTATA: preserve(), TWILIO_TEMPLATE_RIFIUTO: preserve(), TWILIO_TEMPLATE_SPOSTAMENTO: preserve(), TWILIO_TEMPLATE_VERIFICA: preserve(), TWILIO_WHATSAPP_FROM: preserve(), TWILIO_STATUS_CALLBACK_URL: backend.env.TWILIO_STATUS_CALLBACK_URL, SENTRY_DSN: backend.env.SENTRY_DSN, HEARTBEAT_URL: preserve(), EXPO_ACCESS_TOKEN: preserve(), API_URL: backend.env.API_URL },
+    env: { ACCESS_TOKEN_EXPIRE_MINUTES: preserve(), ALGORITHM: preserve(), APP_ENV: preserve(), BREVO_API_KEY: backend.env.BREVO_API_KEY, DATABASE_URL: Postgres.env.DATABASE_URL, EMAILS_FROM_EMAIL: MITTENTE, EMAILS_FROM_NAME: preserve(), FRONTEND_URL: backend.env.FRONTEND_URL, REDIS_URL: Redis.env.REDIS_URL, REFRESH_TOKEN_EXPIRE_DAYS: preserve(), SECRET_KEY: backend.env.SECRET_KEY, SEED_DEMO: preserve(), SMTP_HOST: preserve(), SMTP_PASSWORD: preserve(), SMTP_PORT: preserve(), SMTP_USER: preserve(), TWILIO_ACCOUNT_SID: preserve(), TWILIO_AUTH_TOKEN: preserve(), TWILIO_TEMPLATE_CONFERMA: preserve(), TWILIO_TEMPLATE_PROMEMORIA: preserve(), TWILIO_TEMPLATE_ANNULLAMENTO: preserve(), TWILIO_TEMPLATE_MODIFICA_RIFIUTATA: preserve(), TWILIO_TEMPLATE_RIFIUTO: preserve(), TWILIO_TEMPLATE_SPOSTAMENTO: preserve(), TWILIO_TEMPLATE_VERIFICA: preserve(), TWILIO_WHATSAPP_FROM: preserve(), TWILIO_STATUS_CALLBACK_URL: backend.env.TWILIO_STATUS_CALLBACK_URL, SENTRY_DSN: backend.env.SENTRY_DSN, HEARTBEAT_URL: preserve(), EXPO_ACCESS_TOKEN: preserve(), API_URL: backend.env.API_URL, VAPID_PRIVATE_KEY: preserve() },
   });
   const frontend = service("frontend", {
     source: github("lorenzomelchionna/gestionale_nsh", { checkSuites: false, rootDirectory: "/frontend" }),

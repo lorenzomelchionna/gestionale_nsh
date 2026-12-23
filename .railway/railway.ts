@@ -67,6 +67,9 @@ const STATO_TWILIO = `${API_PUBBLICA}/api/public/whatsapp/stato`;
 // browser), ma permette di mandare eventi a nome nostro: `preserve()`, fuori
 // dal repository.
 //
+// `SENTRY_AUTH_TOKEN` sul frontend serve solo al build, per mandare le mappe
+// del codice (2026-12-23). Senza, il sito si costruisce lo stesso.
+//
 // FRONTEND_URL (2026-11-27): il worker lo legge dal backend. Aveva ancora
 // l'indirizzo Railway del sito, e le email che spedisce lui (conferme, con
 // il link nell'evento del calendario) puntavano lì invece che a www.
@@ -124,7 +127,7 @@ export default defineRailway(() => {
     deploy: { restartPolicyMaxRetries: 3 },
     domains: ["www.newstylehair.it"],
     networking: { privateNetworkEndpoint: "happy-benevolence" },
-    env: { VITE_API_URL: preserve(), VITE_SENTRY_DSN: preserve() },
+    env: { VITE_API_URL: preserve(), VITE_SENTRY_DSN: preserve(), SENTRY_AUTH_TOKEN: preserve() },
   });
 
   return project("new-style-hair", {

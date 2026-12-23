@@ -8,6 +8,10 @@ ENV VITE_API_URL=$VITE_API_URL
 ARG VITE_SENTRY_DSN
 ENV VITE_SENTRY_DSN=$VITE_SENTRY_DSN
 
+# Per mandare a Sentry le mappe del codice (vite.config.ts). `ARG` e non `ENV`,
+# e solo in questo stadio: nell'immagine che va online il token non c'è.
+ARG SENTRY_AUTH_TOKEN
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

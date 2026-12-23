@@ -9,6 +9,25 @@ import { WHATSAPP } from '@/config/business'
     the price list and the summary quote the same duration. */
 const MINUTES_PER_SLOT = 30
 
+const COSA_PUOI_FARE = [
+  {
+    titolo: 'Prenotare quando vuoi',
+    testo: 'Vedi gli orari liberi di ognuno di noi e scegli il tuo, anche a salone chiuso.',
+  },
+  {
+    titolo: 'Non dimenticare l’appuntamento',
+    testo: 'Conferma e promemoria ti arrivano da soli.',
+  },
+  {
+    titolo: 'Gestire i tuoi appuntamenti',
+    testo: 'Con un account li ritrovi tutti: puoi chiedere un altro orario o annullare senza telefonare.',
+  },
+  {
+    titolo: 'Metterti in lista d’attesa',
+    testo: 'Non c’è l’orario che cerchi? Con un account ti segni, e se si libera un posto ti avvisiamo.',
+  },
+]
+
 export default function BookingHomePage() {
   const { token } = useClientAuth()
 
@@ -68,6 +87,30 @@ export default function BookingHomePage() {
           </p>
         )}
       </section>
+
+      {/* Il QR sul bancone porta qui: chi arriva la prima volta deve capire
+          cosa ci può fare, prima che gli si chieda di registrarsi. A chi è già
+          entrato non serve. */}
+      {!token && (
+        <section className="flex flex-col gap-4" aria-labelledby="cosa-puoi-fare">
+          <h2 id="cosa-puoi-fare" className="kicker border-b border-rule pb-2.5">
+            Cosa puoi fare da qui
+          </h2>
+          <ul className="flex flex-col">
+            {COSA_PUOI_FARE.map(({ titolo, testo }) => (
+              <li key={titolo} className="flex flex-col gap-1 py-3.5 border-b border-rule-soft last:border-b-0">
+                <span className="font-heading text-[19px] leading-tight tracking-[0.03em] text-foreground">
+                  {titolo}
+                </span>
+                <span className="text-sm leading-relaxed text-muted-foreground max-w-[34rem]">{testo}</span>
+              </li>
+            ))}
+          </ul>
+          <Link to="/login?registrati" className="btn-secondary self-stretch sm:self-start sm:px-7">
+            Crea il tuo account
+          </Link>
+        </section>
+      )}
 
       {/* The price list, set as one: name, what it involves, and what it costs
           closing the line — the way it hangs on the wall. */}

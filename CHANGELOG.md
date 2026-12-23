@@ -8,6 +8,12 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.23.0] — 2026-12-23
+
+### Novità
+
+- il sito spiega a chi arriva dal QR cosa può fare, e gli errori su Sentry indicano il file sorgente
+
 ## [1.22.0] — 2026-12-23
 
 ### Novità

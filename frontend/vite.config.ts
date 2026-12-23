@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { sentryVitePlugin } from '@sentry/vite-plugin'
 import path from 'path'
 import { readFileSync } from 'fs'
 
@@ -8,7 +9,30 @@ import { readFileSync } from 'fs'
 // scritto a mano in un componente e dimenticato lì.
 const { version } = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'))
 
+/**
+ * Il codice in produzione è compresso, e su Sentry un errore diceva solo
+ * `index-….js:498`. Durante il build si mandano a Sentry le mappe per risalire
+ * al file sorgente. Solo se c'è il token (Railway): in locale e nella CI non
+ * succede niente.
+ */
+const { SENTRY_AUTH_TOKEN } = process.env
+const mappeSentry = SENTRY_AUTH_TOKEN
+  ? [sentryVitePlugin({
+      authToken: SENTRY_AUTH_TOKEN,
+      // L'organizzazione è scritta nel token.
+      project: 'gestionale-frontend',
+      telemetry: false,
+      // Lo stesso nome che manda `src/sentry.ts`.
+      release: { name: `gestionale-nsh@${version}`, setCommits: false },
+      // Mai servite dal sito, nemmeno se l'invio non riesce.
+      sourcemaps: { delete: true },
+      // Un token scaduto non deve poter fermare un rilascio.
+      errorHandler: errore => console.warn(`Mappe non mandate a Sentry: ${errore.message}`),
+    })]
+  : []
+
 export default defineConfig({
+  build: { sourcemap: mappeSentry.length ? 'hidden' : false },
   plugins: [
     react(),
     // `/versione.json`: la versione di questo build, che il gestionale aperto
@@ -25,6 +49,8 @@ export default defineConfig({
         })
       },
     },
+    // Per ultimo: deve vedere il codice com'è alla fine.
+    ...mappeSentry,
   ],
   define: {
     __APP_VERSION__: JSON.stringify(version),

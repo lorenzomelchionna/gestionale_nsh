@@ -323,7 +323,7 @@ function WaitlistCard({ entry: w, onLeave, leaveError, inCorso }: {
             </Link>
           )}
           <span className="text-xs text-ink-3 tabular-nums">
-            iscritto il {format(parseISO(w.created_at), 'd MMM yyyy', { locale: it })}
+            in lista dal {format(parseISO(w.created_at), 'd MMM yyyy', { locale: it })}
           </span>
         </div>
         <button

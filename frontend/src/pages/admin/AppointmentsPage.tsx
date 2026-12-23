@@ -9,6 +9,7 @@ import { useAuthStore } from '@/store/authStore'
 import type { Appointment } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import { aggiornaAppuntamenti } from '@/utils/aggiorna'
+import AvvisoNonArrivato, { SegnoNonArrivato } from '@/components/admin/AvvisoNonArrivato'
 import {
   PageHeader, SearchInput, Segmented, EmptyState, NonCaricato, SkeletonList, Pagination,
 } from '@/components/ui'
@@ -190,7 +191,7 @@ export default function AppointmentsPage() {
                       {' · '}{format(parseISO(a.start_time), 'HH:mm')}
                     </span>
                   </p>
-                  <p className="text-sm text-foreground truncate mt-0.5">{a.client_name}</p>
+                  <p className="text-sm text-foreground truncate mt-0.5"><SegnoNonArrivato appuntamento={a} />{a.client_name}</p>
                   <p className="text-[13px] text-muted-foreground truncate">
                     {a.service_names?.length ? a.service_names.join(' + ') : '–'}
                     {a.collaborator_name && (
@@ -246,7 +247,7 @@ export default function AppointmentsPage() {
                           {' · '}{format(parseISO(a.start_time), 'HH:mm')}
                         </span>
                       </td>
-                      <td className="text-foreground">{a.client_name}</td>
+                      <td className="text-foreground"><SegnoNonArrivato appuntamento={a} />{a.client_name}</td>
                       <td className="text-muted-foreground">
                         {a.service_names?.length ? a.service_names.join(' + ') : '–'}
                         {/* La nota sotto il servizio, che è la riga che si va

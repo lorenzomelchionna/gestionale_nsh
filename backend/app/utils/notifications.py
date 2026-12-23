@@ -24,6 +24,18 @@ Channel = Literal["email", "whatsapp", "both"]
 log = logging.getLogger("nsh.notifiche")
 
 
+class NonConsegnato(Exception):
+    """C'era un canale da provare e non ne è riuscito nessuno: si ritenta.
+
+    `mancanti` sono gli indirizzi rimasti senza, quando i destinatari sono più
+    d'uno: agli altri l'avviso non va ripetuto.
+    """
+
+    def __init__(self, notifica: str, mancanti: Optional[list[str]] = None):
+        super().__init__(f"{notifica}: non consegnato")
+        self.mancanti = mancanti
+
+
 def _fallita(notifica: str, canale: str, **campi) -> None:
     """Una notifica che non è partita.
 
@@ -69,7 +81,7 @@ async def notify_booking_confirmation(db: AsyncSession, appointment) -> bool:
 
     Returns whether it reached the client on at least one channel: the
     reminder holds off for an hour after a confirmation that actually arrived,
-    and only then.
+    and only then. Raises `NonConsegnato` when every channel tried failed.
 
     Nothing goes out for an appointment that has already happened. The salon
     records past visits from the admin side — filling in history, or confirming
@@ -96,14 +108,16 @@ async def notify_booking_confirmation(db: AsyncSession, appointment) -> bool:
 
 
 async def _conferma(db, cfg, client, appointment) -> bool:
-    consegnata = False
+    tentata = consegnata = False
     if client.email:
+        tentata = True
         try:
             await email_util.send_booking_confirmation_email(appointment)
             consegnata = True
         except Exception:
             _fallita("conferma_prenotazione", "email", id_appuntamento=appointment.id)
     if _wa_enabled(cfg) and client.phone:
+        tentata = True
         try:
             await wa_util.send_booking_confirmation(
                 appointment, cfg,
@@ -112,6 +126,8 @@ async def _conferma(db, cfg, client, appointment) -> bool:
             consegnata = True
         except Exception:
             _fallita("conferma_prenotazione", "whatsapp", id_appuntamento=appointment.id)
+    if tentata and not consegnata:
+        raise NonConsegnato("conferma")
     return consegnata
 
 
@@ -125,7 +141,7 @@ async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=N
 
     Come per la conferma, niente per un appuntamento già passato: si annulla
     anche per rimettere in ordine l'agenda di ieri. `prima` è l'orario che la
-    cliente conosce.
+    cliente conosce. Solleva `NonConsegnato` se nessun canale è riuscito.
     """
     client = appointment.client
     if not client:
@@ -133,9 +149,10 @@ async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=N
     conta = appointment.start_time if tipo == "spostamento" else (prima or appointment.start_time)
     if conta < adesso():
         return False
-    consegnata = False
+    tentata = consegnata = False
     with invio(tipo, client_id=client.id, appointment_id=appointment.id):
         if client.email:
+            tentata = True
             try:
                 if tipo == "rifiuto":
                     await email_util.send_rejected_email(appointment, resta)
@@ -147,6 +164,7 @@ async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=N
             except Exception:
                 _fallita(tipo, "email", id_appuntamento=appointment.id)
         if client.phone and await avvisi_su_whatsapp(db):
+            tentata = True
             try:
                 await wa_util.send_client_change(
                     appointment, tipo, prima=prima, resta=resta,
@@ -155,6 +173,8 @@ async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=N
                 consegnata = True
             except Exception:
                 _fallita(tipo, "whatsapp", id_appuntamento=appointment.id)
+    if tentata and not consegnata:
+        raise NonConsegnato(tipo)
     return consegnata
 
 
@@ -200,7 +220,9 @@ async def _promemoria(db, cfg, client, appointment) -> bool:
     return consegnato or not tentato
 
 
-async def notify_staff_new_booking(db: AsyncSession, appointment) -> list[str]:
+async def notify_staff_new_booking(
+    db: AsyncSession, appointment, solo_a: Optional[list[str]] = None,
+) -> list[str]:
     """Sent when a client books online — the request lands as `pending` and
     nobody in the salon is told unless this runs.
 
@@ -211,16 +233,21 @@ async def notify_staff_new_booking(db: AsyncSession, appointment) -> list[str]:
     `join`, so it would be a channel that silently drops messages.
 
     Returns the addresses written to, so the caller can log an empty salon
-    instead of assuming it worked.
+    instead of assuming it worked. Raises `NonConsegnato` with the addresses
+    that failed; the retry passes them back as `solo_a`.
     """
     sent: list[str] = []
-    for address in await _indirizzi_staff(db, appointment.collaborator):
+    mancanti: list[str] = []
+    for address in solo_a or await _indirizzi_staff(db, appointment.collaborator):
         try:
             with invio("avviso_nuova_prenotazione", appointment_id=appointment.id):
                 await email_util.send_new_booking_staff_email(address, appointment)
             sent.append(address)
         except Exception:
             _fallita("nuova_prenotazione_staff", "email", id_appuntamento=appointment.id)
+            mancanti.append(address)
+    if mancanti:
+        raise NonConsegnato("nuova_prenotazione_staff", mancanti)
     return sent
 
 
@@ -244,39 +271,52 @@ async def _indirizzi_staff(db: AsyncSession, *collaboratori) -> list[str]:
             recipients.append(user.email)
 
     for collab in collaboratori:
-        if collab and collab.email and collab.email.lower() not in seen:
+        # Chi non lavora più qui non riceve i dati delle clienti.
+        if collab and collab.is_active and collab.email and collab.email.lower() not in seen:
             seen.add(collab.email.lower())
             recipients.append(collab.email)
     return recipients
 
 
-async def notify_staff_change_request(db: AsyncSession, nuovo, vecchio) -> list[str]:
+async def notify_staff_change_request(
+    db: AsyncSession, nuovo, vecchio, solo_a: Optional[list[str]] = None,
+) -> list[str]:
     """Una cliente chiede di modificare un appuntamento confermato.
 
     Al collaboratore di prima e a quello di dopo, se sono diversi: uno perde
     un appuntamento, l'altro ne trova uno.
     """
     sent: list[str] = []
-    for address in await _indirizzi_staff(db, vecchio.collaborator, nuovo.collaborator):
+    mancanti: list[str] = []
+    for address in solo_a or await _indirizzi_staff(db, vecchio.collaborator, nuovo.collaborator):
         try:
             with invio("avviso_modifica", appointment_id=nuovo.id):
                 await email_util.send_change_request_staff_email(address, nuovo, vecchio)
             sent.append(address)
         except Exception:
             _fallita("richiesta_modifica_staff", "email", id_appuntamento=nuovo.id)
+            mancanti.append(address)
+    if mancanti:
+        raise NonConsegnato("richiesta_modifica_staff", mancanti)
     return sent
 
 
-async def notify_staff_client_cancellation(db: AsyncSession, appointment, tipo: str) -> list[str]:
+async def notify_staff_client_cancellation(
+    db: AsyncSession, appointment, tipo: str, solo_a: Optional[list[str]] = None,
+) -> list[str]:
     """La cliente ha annullato o ritirato dal portale."""
     sent: list[str] = []
-    for address in await _indirizzi_staff(db, appointment.collaborator):
+    mancanti: list[str] = []
+    for address in solo_a or await _indirizzi_staff(db, appointment.collaborator):
         try:
             with invio("avviso_annullamento", appointment_id=appointment.id):
                 await email_util.send_client_cancellation_staff_email(address, appointment, tipo)
             sent.append(address)
         except Exception:
             _fallita("annullamento_cliente_staff", "email", id_appuntamento=appointment.id)
+            mancanti.append(address)
+    if mancanti:
+        raise NonConsegnato("annullamento_cliente_staff", mancanti)
     return sent
 
 

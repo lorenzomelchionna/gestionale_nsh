@@ -128,6 +128,9 @@ class AppointmentOutWithNames(AppointmentOut):
     client_has_email: bool = False
     # Lo stesso per WhatsApp: ha il numero, e il salone può mandarglieli lì.
     client_gets_whatsapp: bool = False
+    # L'ultimo avviso alla cliente, se non le è arrivato da nessuna parte:
+    # «conferma», «spostamento»… (`registro.TIPI`). Va chiamata.
+    avviso_non_arrivato: Optional[str] = None
     collaborator_name: str = ""
     service_names: List[str] = []
     # Allineati a `service_names`, `None` per un servizio senza colore: il
@@ -154,13 +157,17 @@ class AppointmentOutWithNames(AppointmentOut):
     replaces_service_names: List[str] = []
 
     @classmethod
-    def from_appointment(cls, a, whatsapp: bool = False) -> "AppointmentOutWithNames":
+    def from_appointment(
+        cls, a, whatsapp: bool = False, avviso_non_arrivato: Optional[str] = None,
+    ) -> "AppointmentOutWithNames":
         """Project an ORM appointment, with `appointment_detail_loads()` applied
-        to the query that fetched it. `whatsapp` is `avvisi_su_whatsapp(db)`."""
+        to the query that fetched it. `whatsapp` is `avvisi_su_whatsapp(db)`,
+        `avviso_non_arrivato` comes from `registro.avvisi_non_arrivati`."""
         out = cls.model_validate(a)
         out.client_name = f"{a.client.first_name} {a.client.last_name}" if a.client else ""
         out.client_phone = a.client.phone if a.client else None
         out.client_has_email = bool(a.client and a.client.email)
+        out.avviso_non_arrivato = avviso_non_arrivato
         out.client_gets_whatsapp = bool(whatsapp and a.client and a.client.phone)
         out.collaborator_name = (
             f"{a.collaborator.first_name} {a.collaborator.last_name}" if a.collaborator else ""

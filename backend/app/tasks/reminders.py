@@ -2,13 +2,58 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, and_, or_, extract
+from sqlalchemy import select, and_, func, or_, extract
 from sqlalchemy.orm import selectinload
 from app.tasks.celery_app import celery_app
 
 DISTANZA_DALLA_CONFERMA = timedelta(hours=1)
 
 log = logging.getLogger("nsh.attivita")
+
+
+# Dopo uno spostamento il promemoria aspetta un po' più dell'avviso
+# (`ATTESA_SPOSTAMENTO`). Non per sempre: se l'avviso non arriva mai, il
+# promemoria con l'orario nuovo serve ancora di più.
+PAUSA_DOPO_SPOSTAMENTO = timedelta(minutes=5)
+
+# Quando riprovare un avviso che non è arrivato da nessuna parte, in secondi:
+# coprono un'ora di Brevo o Twilio giù. Ognuna sotto l'ora, che è quando Redis
+# considera perso un compito in attesa e lo consegna una seconda volta.
+ATTESE = (60, 5 * 60, 15 * 60, 40 * 60)
+
+# Con `acks_late` un compito interrotto da un riavvio torna in coda. Può
+# arrivare un doppione, ma solo se il worker muore fra l'invio e la fine.
+RITENTATO = {"bind": True, "acks_late": True, "max_retries": len(ATTESE)}
+
+# Lo spazio dei blocchi degli avvisi: `blocca_agenda` usa l'id del
+# collaboratore al primo posto, qui serve un numero che non sia mai un id.
+BLOCCO_AVVISI = -1
+
+
+def _ritenta(compito, errore: Exception, **argomenti):
+    """Rimette in coda `compito`. Finiti i tentativi solleva `errore`, che
+    arriva nei log e su Sentry."""
+    volta = compito.request.retries
+    if volta < len(ATTESE):
+        log.warning("avviso da ritentare", extra={"compito": compito.name, "tentativo": volta + 1})
+    raise compito.retry(
+        exc=errore, countdown=ATTESE[min(volta, len(ATTESE) - 1)],
+        kwargs={**(compito.request.kwargs or {}), **argomenti},
+    )
+
+
+async def _prenota(db, appointment_id: int, *, aspetta: bool = True) -> bool:
+    """Un avviso alla volta per appuntamento, fino al commit.
+
+    Non blocca la riga: l'invio dura anche dieci secondi, e in quel tempo dal
+    calendario si deve poter lavorare.
+    """
+    if aspetta:
+        await db.execute(select(func.pg_advisory_xact_lock(BLOCCO_AVVISI, appointment_id)))
+        return True
+    return bool((await db.execute(
+        select(func.pg_try_advisory_xact_lock(BLOCCO_AVVISI, appointment_id))
+    )).scalar())
 
 
 def _run_async(coro):
@@ -67,12 +112,7 @@ async def _async_send_reminders():
             quiet_since = now - DISTANZA_DALLA_CONFERMA
 
             result = await db.execute(
-                select(Appointment)
-                .options(
-                    selectinload(Appointment.client),
-                    selectinload(Appointment.collaborator),
-                    selectinload(Appointment.appointment_services),
-                )
+                select(Appointment.id)
                 .where(
                     and_(
                         Appointment.start_time > now,
@@ -83,31 +123,63 @@ async def _async_send_reminders():
                             Appointment.confirmation_sent_at.is_(None),
                             Appointment.confirmation_sent_at <= quiet_since,
                         ),
+                        # Spostato da pochi minuti: chi l'ha trascinato può
+                        # ancora rimetterlo a posto, e lei non sa niente.
+                        or_(
+                            Appointment.spostato_da.is_(None),
+                            Appointment.updated_at <= now - PAUSA_DOPO_SPOSTAMENTO,
+                        ),
                     )
                 )
             )
-            for appt in result.scalars().all():
+            for appointment_id in result.scalars().all():
                 try:
-                    # Il flag va acceso solo se `notify_appointment_reminder`
-                    # dice che qualcosa è davvero arrivato (o che non c'era
-                    # niente da tentare). `False` vuol dire che almeno un
-                    # canale è stato tentato ed è fallito: lasciarlo `False`
-                    # fa sì che questo appuntamento ricompaia nella finestra
-                    # al prossimo giro, invece di perdere il promemoria per
-                    # sempre con solo una riga di log a saperlo.
-                    gestito = await notify_appointment_reminder(db, appt)
-                    if gestito:
-                        appt.reminder_sent = True
-                        appt.whatsapp_reminder_sent = True
+                    await _un_promemoria(db, appointment_id, notify_appointment_reminder)
                 except Exception:
+                    await db.rollback()
                     log.exception(
                         "promemoria non inviato",
-                        extra={"id_appuntamento": appt.id},
+                        extra={"id_appuntamento": appointment_id},
                     )
-
-            await db.commit()
     finally:
         await task_engine.dispose()
+
+
+async def _un_promemoria(db, appointment_id: int, invia) -> None:
+    """Uno alla volta, salvato subito: se il worker si ferma a metà giro, chi
+    l'ha già ricevuto non lo riceve di nuovo."""
+    from app.models.appointment import Appointment, AppointmentStatus
+
+    if not await _prenota(db, appointment_id, aspetta=False):
+        await db.rollback()
+        return  # ci sta pensando un altro worker
+    appt = (await db.execute(
+        select(Appointment)
+        .options(
+            selectinload(Appointment.client),
+            selectinload(Appointment.collaborator),
+            selectinload(Appointment.appointment_services),
+        )
+        .where(
+            Appointment.id == appointment_id,
+            Appointment.reminder_sent == False,  # noqa: E712
+            Appointment.status == AppointmentStatus.confirmed,
+        )
+        .execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    if appt is None:
+        await db.rollback()
+        return
+    detto = appt.start_time
+    # `False`: un canale è stato provato ed è fallito. Il segno resta spento e
+    # l'appuntamento ricompare al prossimo giro.
+    if await invia(db, appt):
+        await db.refresh(appt, ["start_time", "reminder_sent"], with_for_update=True)
+        # Spostato mentre partiva: per il nuovo orario ne serve un altro.
+        if appt.start_time == detto:
+            appt.reminder_sent = True
+            appt.whatsapp_reminder_sent = True
+    await db.commit()
 
 
 # ── Periodic: birthday greetings ─────────────────────────────────
@@ -154,15 +226,18 @@ async def _async_send_birthday_greetings():
 
 # ── One-shot: booking confirmation (email + WA) ──────────────────
 
-@celery_app.task(name="app.tasks.reminders.send_booking_confirmation")
-def send_booking_confirmation_task(appointment_id: int):
+@celery_app.task(name="app.tasks.reminders.send_booking_confirmation", **RITENTATO)
+def send_booking_confirmation_task(self, appointment_id: int):
     """Sent immediately when an appointment is confirmed (email + WA)."""
-    _run_async(_async_send_booking_confirmation(appointment_id))
+    try:
+        _run_async(_async_send_booking_confirmation(appointment_id))
+    except Exception as e:
+        _ritenta(self, e)
 
 
 async def _async_send_booking_confirmation(appointment_id: int):
     from app.database import create_task_session_factory
-    from app.models.appointment import Appointment, AppointmentService
+    from app.models.appointment import Appointment, AppointmentService, AppointmentStatus
     from app.utils.notifications import notify_booking_confirmation
 
     task_engine, session_factory = create_task_session_factory()
@@ -181,7 +256,9 @@ async def _async_send_booking_confirmation(appointment_id: int):
                 .where(Appointment.id == appointment_id)
             )
             appt = result.scalar_one_or_none()
-            if not appt:
+            # Annullato mentre la conferma era in coda: gliel'ha già detto
+            # l'altro avviso.
+            if not appt or appt.status != AppointmentStatus.confirmed:
                 return
             if await notify_booking_confirmation(db, appt):
                 appt.confirmation_sent_at = datetime.now(timezone.utc)
@@ -197,10 +274,13 @@ async def _async_send_booking_confirmation(appointment_id: int):
 ATTESA_SPOSTAMENTO = 3 * 60
 
 
-@celery_app.task(name="app.tasks.reminders.avvisa_cliente")
-def avvisa_cliente(appointment_id: int, tipo: str):
+@celery_app.task(name="app.tasks.reminders.avvisa_cliente", **RITENTATO)
+def avvisa_cliente(self, appointment_id: int, tipo: str):
     """`tipo`: «rifiuto», «annullamento» o «spostamento»."""
-    _run_async(_async_avvisa_cliente(appointment_id, tipo))
+    try:
+        _run_async(_async_avvisa_cliente(appointment_id, tipo))
+    except Exception as e:
+        _ritenta(self, e)
 
 
 async def _async_avvisa_cliente(appointment_id: int, tipo: str) -> bool:
@@ -211,11 +291,9 @@ async def _async_avvisa_cliente(appointment_id: int, tipo: str) -> bool:
     task_engine, session_factory = create_task_session_factory()
     try:
         async with session_factory() as db:
-            # Bloccata e svuotata prima di spedire: due compiti insieme non
-            # devono trovare entrambi uno spostamento da annunciare.
-            await db.execute(
-                select(Appointment.id).where(Appointment.id == appointment_id).with_for_update()
-            )
+            # Due compiti insieme non devono trovare entrambi uno
+            # spostamento da annunciare.
+            await _prenota(db, appointment_id)
             appt = (await db.execute(
                 select(Appointment).options(*appointment_detail_loads()).where(Appointment.id == appointment_id)
             )).scalar_one_or_none()
@@ -227,20 +305,25 @@ async def _async_avvisa_cliente(appointment_id: int, tipo: str) -> bool:
                     return False  # già detto, da uno spostamento successivo
                 if appt.status != AppointmentStatus.confirmed:
                     return False  # annullato nel frattempo: lo dice l'altro avviso
+            elif appt.status not in (AppointmentStatus.cancelled, AppointmentStatus.rejected):
+                return False  # rimesso in agenda prima che l'avviso partisse
             resta = None
             if tipo == "rifiuto" and appt.sostituisce is not None:
                 # Solo se vale ancora davvero, altrimenti è un rifiuto e basta.
                 if appt.sostituisce.status == AppointmentStatus.confirmed:
                     resta = appt.sostituisce
-            appt.spostato_da = None
+            detto = appt.start_time
+            # Rimesso dov'era: per lei non è cambiato niente.
+            uguale = tipo == "spostamento" and detto == prima
+            # Se non arriva solleva, e `spostato_da` resta: è ancora l'orario
+            # che lei conosce, per il prossimo tentativo.
+            arrivato = not uguale and await notify_client_change(db, appt, tipo, prima=prima, resta=resta)
+            await db.refresh(appt, ["start_time", "spostato_da"], with_for_update=True)
+            # Spostato di nuovo durante l'invio: lei ora conosce `detto`, e il
+            # resto lo dice l'avviso già in coda.
+            appt.spostato_da = None if appt.start_time == detto else detto
             await db.commit()
-            appt = (await db.execute(
-                select(Appointment).options(*appointment_detail_loads()).where(Appointment.id == appointment_id)
-                .execution_options(populate_existing=True)
-            )).scalar_one()
-            if tipo == "spostamento" and appt.start_time == prima:
-                return False  # rimesso dov'era: per lei non è cambiato niente
-            return await notify_client_change(db, appt, tipo, prima=prima, resta=resta)
+            return arrivato
     finally:
         await task_engine.dispose()
 
@@ -309,14 +392,23 @@ async def _async_controlla_ricevute(ricevute: dict[str, int], inviate_il: dateti
         await task_engine.dispose()
 
 
-@celery_app.task(name="app.tasks.reminders.notify_new_booking")
-def notify_new_booking(appointment_id: int):
+def _avviso_staff(compito, tipo: str, invia, *argomenti, solo_a) -> None:
+    """Notifica ai telefoni (una volta) ed email, ritentata a chi manca."""
+    if not compito.request.retries:
+        _accoda_avviso(tipo, argomenti[0])
+    try:
+        _run_async(invia(*argomenti, solo_a))
+    except Exception as e:
+        _ritenta(compito, e, solo_a=getattr(e, "mancanti", None) or solo_a)
+
+
+@celery_app.task(name="app.tasks.reminders.notify_new_booking", **RITENTATO)
+def notify_new_booking(self, appointment_id: int, solo_a: list[str] | None = None):
     """Notify salon staff of a new online booking."""
-    _accoda_avviso("prenotazione", appointment_id)
-    _run_async(_async_notify_new_booking(appointment_id))
+    _avviso_staff(self, "prenotazione", _async_notify_new_booking, appointment_id, solo_a=solo_a)
 
 
-async def _async_notify_new_booking(appointment_id: int):
+async def _async_notify_new_booking(appointment_id: int, solo_a: list[str] | None = None):
     from app.database import create_task_session_factory
     from app.models.appointment import Appointment, appointment_detail_loads
     from app.utils.notifications import notify_staff_new_booking
@@ -336,7 +428,7 @@ async def _async_notify_new_booking(appointment_id: int):
                     extra={"id_appuntamento": appointment_id},
                 )
                 return
-            sent = await notify_staff_new_booking(db, appt)
+            sent = await notify_staff_new_booking(db, appt, solo_a)
             # An online booking nobody hears about is the failure this task
             # exists to prevent, so a silent salon is logged as a problem
             # rather than as a successful run.
@@ -349,14 +441,13 @@ async def _async_notify_new_booking(appointment_id: int):
         await task_engine.dispose()
 
 
-@celery_app.task(name="app.tasks.reminders.notify_change_request")
-def notify_change_request(appointment_id: int):
+@celery_app.task(name="app.tasks.reminders.notify_change_request", **RITENTATO)
+def notify_change_request(self, appointment_id: int, solo_a: list[str] | None = None):
     """Avvisa lo staff di una richiesta di modifica dal portale."""
-    _accoda_avviso("modifica", appointment_id)
-    _run_async(_async_notify_change_request(appointment_id))
+    _avviso_staff(self, "modifica", _async_notify_change_request, appointment_id, solo_a=solo_a)
 
 
-async def _async_notify_change_request(appointment_id: int):
+async def _async_notify_change_request(appointment_id: int, solo_a: list[str] | None = None):
     from app.database import create_task_session_factory
     from app.models.appointment import Appointment, appointment_detail_loads
     from app.utils.notifications import notify_staff_change_request
@@ -377,7 +468,7 @@ async def _async_notify_change_request(appointment_id: int):
                     extra={"id_appuntamento": appointment_id},
                 )
                 return
-            if not await notify_staff_change_request(db, nuovo, vecchio):
+            if not await notify_staff_change_request(db, nuovo, vecchio, solo_a):
                 log.error(
                     "nessun indirizzo dello staff a cui annunciare la richiesta di modifica",
                     extra={"id_appuntamento": appointment_id},
@@ -386,14 +477,17 @@ async def _async_notify_change_request(appointment_id: int):
         await task_engine.dispose()
 
 
-@celery_app.task(name="app.tasks.reminders.notify_client_cancellation")
-def notify_client_cancellation(appointment_id: int, tipo: str = "confermato"):
+@celery_app.task(name="app.tasks.reminders.notify_client_cancellation", **RITENTATO)
+def notify_client_cancellation(
+    self, appointment_id: int, tipo: str = "confermato", solo_a: list[str] | None = None,
+):
     """Avvisa lo staff che la cliente ha annullato o ritirato dal portale."""
-    _accoda_avviso("annullamento", appointment_id)
-    _run_async(_async_notify_client_cancellation(appointment_id, tipo))
+    _avviso_staff(self, "annullamento", _async_notify_client_cancellation, appointment_id, tipo, solo_a=solo_a)
 
 
-async def _async_notify_client_cancellation(appointment_id: int, tipo: str):
+async def _async_notify_client_cancellation(
+    appointment_id: int, tipo: str, solo_a: list[str] | None = None,
+):
     from app.database import create_task_session_factory
     from app.models.appointment import Appointment, appointment_detail_loads
     from app.utils.notifications import notify_staff_client_cancellation
@@ -410,7 +504,7 @@ async def _async_notify_client_cancellation(appointment_id: int, tipo: str):
                     extra={"id_appuntamento": appointment_id},
                 )
                 return
-            if not await notify_staff_client_cancellation(db, appt, tipo):
+            if not await notify_staff_client_cancellation(db, appt, tipo, solo_a):
                 log.error(
                     "nessun indirizzo dello staff a cui annunciare l'annullamento",
                     extra={"id_appuntamento": appointment_id},
@@ -426,10 +520,13 @@ def send_whatsapp_confirmation(appointment_id: int):
     _run_async(_async_send_booking_confirmation(appointment_id))
 
 
-@celery_app.task(name="app.tasks.reminders.send_gift_card")
-def send_gift_card_task(gift_card_id: int):
+@celery_app.task(name="app.tasks.reminders.send_gift_card", **RITENTATO)
+def send_gift_card_task(self, gift_card_id: int):
     """Manda il buono al destinatario, appena la vendita è registrata."""
-    _run_async(_async_send_gift_card(gift_card_id))
+    try:
+        _run_async(_async_send_gift_card(gift_card_id))
+    except Exception as e:
+        _ritenta(self, e)
 
 
 async def _async_send_gift_card(gift_card_id: int):
@@ -446,7 +543,8 @@ async def _async_send_gift_card(gift_card_id: int):
                 select(GiftCard).where(GiftCard.id == gift_card_id)
             )
             card = result.scalar_one_or_none()
-            if not card:
+            # Annullato mentre l'email era in coda, o fra un tentativo e l'altro.
+            if not card or card.cancelled_at is not None:
                 return
             from app.services.registro import invio
             with invio("buono_regalo"):

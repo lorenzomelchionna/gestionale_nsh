@@ -28,8 +28,10 @@ from app.dependencies import get_current_user, require_admin
 from app.utils.notifications import avvisi_su_whatsapp
 from app.utils.tempo import istante, istante_da_ingresso, oggi_salone, ora_salone
 from app.services.availability import blocca_agenda, salone_chiuso, sovrapposti
+from app.services.registro import avvisi_non_arrivati
 from app.services.esporta import ESCLUSI, foglio_appuntamenti
 from app.audit import CHIUSURA_FORZATA, ESPORTAZIONE, evento
+from app.utils.modifica import applica
 from datetime import time as ora_del_giorno
 
 log = logging.getLogger("nsh.notifiche")
@@ -42,8 +44,8 @@ def _trigger_booking_confirmation(appointment_id: int):
     try:
         from app.tasks.reminders import send_booking_confirmation_task
         send_booking_confirmation_task.delay(appointment_id)
-    except Exception as e:
-        print(f"[NOTIFY] Could not queue confirmation for appointment {appointment_id}: {e}")
+    except Exception:
+        log.exception("conferma non accodata", extra={"id_appuntamento": appointment_id})
 
 
 def _avvisa_cliente(appointment_id: int, tipo: str, fra: int = 0) -> None:
@@ -71,7 +73,8 @@ async def _load_appointment(db: AsyncSession, appointment_id: int) -> Appointmen
 
 async def _arricchisci(db: AsyncSession, appuntamenti) -> List[AppointmentOutWithNames]:
     whatsapp = await avvisi_su_whatsapp(db)
-    return [AppointmentOutWithNames.from_appointment(a, whatsapp) for a in appuntamenti]
+    mancati = await avvisi_non_arrivati(db, [a.id for a in appuntamenti])
+    return [AppointmentOutWithNames.from_appointment(a, whatsapp, mancati.get(a.id)) for a in appuntamenti]
 
 
 async def _risposta(db: AsyncSession, a: Appointment) -> AppointmentOutWithNames:
@@ -398,8 +401,7 @@ async def update_appointment(
         a.reminder_sent = False
         a.whatsapp_reminder_sent = False
     inizio_prima = a.start_time
-    for field, value in dati.items():
-        setattr(a, field, value)
+    applica(a, dati)
     # La cliente aveva una conferma con un altro orario. Non per le richieste in
     # attesa, che avranno la loro conferma, né per chi cambia solo la durata.
     spostato = (

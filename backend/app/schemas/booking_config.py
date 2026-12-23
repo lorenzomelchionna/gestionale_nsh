@@ -3,6 +3,7 @@ from typing import Annotated, Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.services.availability import MINUTI_SLOT
+from app.utils.whatsapp import VARIABILI, graffe_sbagliate
 
 
 class ChiusuraSalone(BaseModel):
@@ -36,6 +37,14 @@ class BookingConfigUpdate(BaseModel):
     whatsapp_reminder_hours: int | None = Field(None, ge=1, le=168)
     whatsapp_booking_message: Optional[str] = None
     whatsapp_reminder_message: Optional[str] = None
+
+    @field_validator("whatsapp_booking_message", "whatsapp_reminder_message")
+    @classmethod
+    def _graffe(cls, v: str | None) -> str | None:
+        if v is not None and graffe_sbagliate(v):
+            ammesse = ", ".join("{%s}" % nome for nome in VARIABILI)
+            raise ValueError(f"Fra parentesi graffe si possono scrivere solo {ammesse}")
+        return v
 
     # Il campo resta per le pagine aperte prima dell'aggiornamento, che lo
     # mandano ancora. La durata è una sola: vedi `MINUTI_SLOT`.

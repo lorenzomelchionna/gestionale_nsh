@@ -8,6 +8,19 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.21.0] — 2026-12-23
+
+### Novità
+
+- gli avvisi non partiti si ritentano per un'ora, e l'appuntamento dice chi va chiamata
+
+### Correzioni
+
+- in chat il testo resta alla cliente giusta, e si vedono le risposte non arrivate
+- una graffa sbagliata nelle Impostazioni non ferma più conferme e promemoria WhatsApp
+- note e date di nascita delle clienti non finiscono più nei log
+- una formula o un carattere strano nelle note non rompe più il file Excel
+
 ## [1.20.1] — 2026-12-22
 
 ### Correzioni

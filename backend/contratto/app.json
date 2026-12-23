@@ -311,6 +311,16 @@
       },
       "type": "array"
      },
+     "avviso_non_arrivato": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "client_gets_whatsapp": {
       "default": false,
       "type": "boolean"

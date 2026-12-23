@@ -9,7 +9,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email import encoders
 import httpx
-from app.config import settings
+from app.config import canale_assente, settings
 from app.logging_config import maschera_email
 from app.services.registro import html_in_testo, registra
 from app.utils.tempo import ora_salone
@@ -141,6 +141,7 @@ async def send_email(
         "nessun canale email configurato: messaggio non spedito",
         extra={"destinatario": maschera_email(to), "oggetto": subject},
     )
+    canale_assente("email")
 
 
 async def send_appointment_reminder(appointment) -> None:

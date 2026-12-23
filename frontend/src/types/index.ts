@@ -142,6 +142,8 @@ export interface Appointment {
   /** Se rifiuto, annullamento e spostamento le arrivano per email. */
   client_has_email?: boolean
   client_gets_whatsapp?: boolean
+  /** Il tipo dell'ultimo avviso, se non le è arrivato da nessuna parte. */
+  avviso_non_arrivato?: string | null
   collaborator_name?: string
   total_price?: number
   /** Incassato per i servizi, e come ('contanti' | 'carta' | 'misto'); null se non ancora. */

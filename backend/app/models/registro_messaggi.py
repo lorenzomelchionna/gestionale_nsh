@@ -66,4 +66,5 @@ class RegistroMessaggio(Base):
         Index("ix_registro_messaggi_creato_il", "creato_il"),
         Index("ix_registro_messaggi_client_id", "client_id"),
         Index("ix_registro_messaggi_id_fornitore", "id_fornitore"),
+        Index("ix_registro_messaggi_appointment_id", "appointment_id"),
     )

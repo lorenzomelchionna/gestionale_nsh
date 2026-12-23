@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Optional
@@ -23,6 +24,8 @@ from app.schemas.gift_card import (
     RedemptionReverse,
 )
 
+log = logging.getLogger("nsh.notifiche")
+
 router = APIRouter(prefix="/gift-cards", tags=["Gift cards"])
 
 # Quanti codici provare prima di arrendersi. Una collisione su 57 bit non
@@ -42,8 +45,8 @@ def _trigger_gift_card_email(gift_card_id: int) -> None:
     try:
         from app.tasks.reminders import send_gift_card_task
         send_gift_card_task.delay(gift_card_id)
-    except Exception as e:  # pragma: no cover - dipende dal broker
-        print(f"[NOTIFY] Could not queue gift card email {gift_card_id}: {e}")
+    except Exception:  # pragma: no cover - dipende dal broker
+        log.exception("email del buono non accodata", extra={"id_buono": gift_card_id})
 
 
 def _carica_riscatti():

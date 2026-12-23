@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.database import Base
 from app.utils.posta import normalizza_email
+from app.utils.testo import senza_controlli
 
 
 class ClientAccount(Base):
@@ -88,6 +89,10 @@ class Client(Base):
     messaggi: Mapped[List["RegistroMessaggio"]] = relationship("RegistroMessaggio", back_populates="client")
     payments: Mapped[List["Payment"]] = relationship("Payment", back_populates="client")
     waitlist_entries: Mapped[List["WaitlistEntry"]] = relationship("WaitlistEntry", back_populates="client", cascade="all, delete-orphan")
+
+    @validates("first_name", "last_name", "notes")
+    def _testo_pulito(self, _campo, valore):
+        return senza_controlli(valore)
 
     @validates("email")
     def _email_minuscola(self, _campo, valore):

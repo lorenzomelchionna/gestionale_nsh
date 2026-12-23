@@ -29,6 +29,7 @@ from app.rate_limit import limiter
 from app.schemas.common import TokenResponse
 from app.services import cambio_password, sessioni_app
 from app.utils.auth import hash_password
+from app.utils.modifica import applica
 
 router = APIRouter(prefix="/team", tags=["Team"])
 
@@ -154,8 +155,7 @@ async def update_member(
         if clash:
             raise HTTPException(status_code=400, detail="Email già usata da un altro account")
 
-    for field, value in data.items():
-        setattr(user, field, value)
+    applica(user, data)
     await db.flush()
     if not user.is_active:
         # Le richieste le rifiuta già il controllo su `is_active`. Chiuderle

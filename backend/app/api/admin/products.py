@@ -11,6 +11,7 @@ from app.schemas.product import ProductCreate, ProductUpdate, ProductOut, Produc
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
 from app.services.images import MAX_UPLOAD_BYTES, ImageRejected, process_upload
+from app.utils.modifica import applica
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
@@ -112,8 +113,7 @@ async def update_product(
     product = result.scalar_one_or_none()
     if not product:
         raise HTTPException(status_code=404, detail="Prodotto non trovato")
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(product, field, value)
+    applica(product, payload.model_dump(exclude_unset=True))
     await db.flush()
     return ProductOut.model_validate(product)
 

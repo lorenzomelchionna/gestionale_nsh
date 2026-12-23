@@ -3,7 +3,7 @@ import json
 import logging
 import re
 import httpx
-from app.config import settings
+from app.config import canale_assente, settings
 from app.logging_config import maschera_telefono
 from app.services.registro import registra
 from app.utils.tempo import ora_salone
@@ -19,6 +19,16 @@ DEFAULT_REMINDER_MESSAGE = (
     "Ciao {nome}! Ti ricordiamo il tuo appuntamento da New Style Hair "
     "il {data} alle {ora} con {collaboratore}. A presto! 💇"
 )
+
+
+#: Le variabili ammesse nei due messaggi personalizzabili.
+VARIABILI = ("nome", "data", "ora", "collaboratore")
+_VARIABILE = re.compile(r"\{(" + "|".join(VARIABILI) + r")\}")
+
+
+def graffe_sbagliate(testo: str) -> bool:
+    """Vero se, tolte le variabili ammesse, resta una graffa («{nome!», «{}»)."""
+    return any(g in _VARIABILE.sub("", testo) for g in "{}")
 
 
 # Il corpo dei due template **così come Meta li ha approvati**, parola per
@@ -78,13 +88,16 @@ def _is_configured() -> bool:
 
 
 def _render(template: str | None, default: str, **kwargs) -> str:
-    """Render a message template with the given variables."""
+    """Il testo con le variabili riempite.
+
+    Un testo con le graffe sbagliate non deve fermare i messaggi: le
+    Impostazioni non lo salvano più, ma se c'è già parte quello predefinito.
+    """
     tpl = template or default
-    try:
-        return tpl.format(**kwargs)
-    except KeyError:
-        # Fallback: use default if template has bad placeholders
-        return default.format(**kwargs)
+    if graffe_sbagliate(tpl):
+        log.warning("testo WhatsApp con le graffe sbagliate: uso quello predefinito")
+        tpl = default
+    return _VARIABILE.sub(lambda m: str(kwargs[m.group(1)]), tpl)
 
 
 async def _invia(
@@ -116,6 +129,7 @@ async def _invia(
             "Twilio non configurato: messaggio WhatsApp non inviato",
             extra={"destinatario": maschera_telefono(to_phone)},
         )
+        canale_assente("WhatsApp")
         return
 
     # Normalize phone: strip non-digits except leading +

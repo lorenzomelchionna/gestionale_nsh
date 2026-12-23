@@ -245,14 +245,21 @@ class TestWhoIsTold:
     async def test_one_dead_address_does_not_silence_the_others(
         self, db, monkeypatch, booking_config, client_account, collaborator, service, admin_user
     ):
+        arrivate = []
+
         async def fail_for_the_admin(to: str, subject: str, html_body: str) -> None:
             if to == admin_user.email:
                 raise RuntimeError("mailbox full")
+            arrivate.append(to)
 
         monkeypatch.setattr("app.utils.email.send_email", fail_for_the_admin)
 
         appt = await _stored_appointment(db, client_account, collaborator, [service])
-        assert await notifications.notify_staff_new_booking(db, appt) == [collaborator.email]
+        # Al collaboratore arriva; si ritenta solo a chi è rimasto senza.
+        with pytest.raises(notifications.NonConsegnato) as e:
+            await notifications.notify_staff_new_booking(db, appt)
+        assert e.value.mancanti == [admin_user.email]
+        assert arrivate == [collaborator.email]
 
 
 class TestWhatTheMailSays:

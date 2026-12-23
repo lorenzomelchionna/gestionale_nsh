@@ -55,6 +55,8 @@ EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
 # che si perde, quello di essere troppo larghi è qualche kB di CPU.
 MAX_WEBHOOK_BYTES = 64 * 1024
 
+ATTESA_SALVATAGGIO = 2.0
+
 
 def _trigger_message_push(conversation_id: int):
     from app.tasks.reminders import push_staff
@@ -210,7 +212,12 @@ async def whatsapp_stato(
 
     sid = params.get("MessageSid") or params.get("SmsSid")
     if sid:
-        await aggiorna_stato(db, sid, params.get("MessageStatus", ""), params.get("ErrorCode"))
+        esito = (sid, params.get("MessageStatus", ""), params.get("ErrorCode"))
+        # Un rifiuto può arrivare prima che chi ha mandato abbia finito di
+        # salvare il messaggio, e Twilio non lo ripete: si guarda un'altra volta.
+        if not await aggiorna_stato(db, *esito) and esito[1].lower() in ("failed", "undelivered"):
+            await asyncio.sleep(ATTESA_SALVATAGGIO)
+            await aggiorna_stato(db, *esito)
     # 204 anche per un SID che non conosciamo: Twilio ritenta su ogni errore,
     # e un messaggio di prima del registro non diventerà mai noto.
     return Response(status_code=status.HTTP_204_NO_CONTENT)

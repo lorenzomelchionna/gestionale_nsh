@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from app.services import reset_password
 from app.models.client import Client, ClientAccount
 from app.utils.auth import verify_password
 from tests.conftest import CLIENT_PASSWORD, auth
@@ -96,9 +97,7 @@ class TestReset:
         telefona. Se il token restasse valido, chiunque avesse quel link —
         compresa una casella non più sua — potrebbe sovrascrivere subito
         dopo la password appena impostata."""
-        client_account.reset_token = "token-ancora-buono"
-        client_account.reset_token_expires = datetime.now(timezone.utc) + timedelta(hours=1)
-        await db.commit()
+        in_volo = reset_password.crea(client_account)
 
         scheda = await _scheda(db, client_account)
         await client.post(
@@ -107,14 +106,9 @@ class TestReset:
             json={"new_password": NUOVA},
         )
 
-        await db.refresh(client_account)
-        assert client_account.reset_token is None
-        assert client_account.reset_token_expires is None
-
-        # E il token non deve funzionare nemmeno passando dalla rotta pubblica.
         resp = await client.post(
             "/api/public/auth/reset-password",
-            json={"token": "token-ancora-buono", "new_password": "un-altra-password"},
+            json={"token": in_volo, "new_password": "un-altra-password"},
         )
         assert resp.status_code == 400
 

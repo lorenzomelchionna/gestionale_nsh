@@ -343,9 +343,12 @@ async def notify_birthday(db: AsyncSession, client) -> None:
 
 
 async def notify_password_reset(
-    db: AsyncSession, account, reset_url: str
+    email: str, first_name: str, reset_url: str, client_id: Optional[int] = None,
 ) -> None:
     """Link per reimpostare la password, **solo per email**.
+
+    Riceve i testi e non le righe del database perché parte dopo la risposta,
+    a sessione già chiusa. Se fallisce solleva: chi la chiama lo registra.
 
     Anche qui WhatsApp è stato tolto di proposito, per due ragioni che si
     sommano.
@@ -360,17 +363,8 @@ async def notify_password_reset(
     forza. WhatsApp aggiungeva una copia dello stesso link su un canale in
     più, non una strada in più.
     """
-    client_result = await db.execute(
-        select(Client).where(Client.account_id == account.id)
-    )
-    client = client_result.scalar_one_or_none()
-    first_name = client.first_name if client else ""
-
-    try:
-        with invio("reset_password", client_id=client.id if client else None):
-            await email_util.send_password_reset_email(account.email, first_name, reset_url)
-    except Exception:
-        _fallita("reset_password", "email", id_account=account.id)
+    with invio("reset_password", client_id=client_id):
+        await email_util.send_password_reset_email(email, first_name, reset_url)
 
 
 async def notify_custom(

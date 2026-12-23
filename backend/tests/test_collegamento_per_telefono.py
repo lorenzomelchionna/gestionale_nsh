@@ -33,7 +33,7 @@ def codici(monkeypatch):
 
     inviati = {"email": [], "whatsapp": []}
 
-    async def finta_email(to_email, first_name, code, ttl_minutes):
+    async def finta_email(to_email, code, ttl_minutes):
         inviati["email"].append(code)
 
     async def finto_whatsapp(to_phone, code):

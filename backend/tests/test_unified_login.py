@@ -147,8 +147,11 @@ class TestOneAddressOneAccount:
                 "birth_date": "1992-02-20",
             },
         )
+        # Lo stesso testo di una cliente già iscritta: la risposta non deve dire
+        # quali indirizzi entrano nel gestionale.
         assert resp.status_code == 400
-        assert "staff" in resp.json()["detail"].lower()
+        assert "già registrata" in resp.json()["detail"]
+        assert "staff" not in resp.json()["detail"].lower()
 
     async def test_portal_address_cannot_be_reused_for_a_staff_login(
         self, client, admin_tokens, client_account

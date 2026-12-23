@@ -121,6 +121,18 @@ def per_email(request: Request) -> str:
     return f"email:{impronta}"
 
 
+def per_email_e_ip(request: Request) -> str:
+    """Chiave per indirizzo **e** IP: il tetto stretto delle rotte che spediscono
+    qualcosa a chi non ha ancora dimostrato chi è.
+
+    Con la sola email bastavano tre richieste all'ora da fuori per lasciare la
+    proprietaria senza «password dimenticata». Accanto resta un tetto più largo
+    per sola email, contro chi cambia IP.
+    """
+    chiave = per_email(request)
+    return f"{chiave}|{client_ip(request)}" if chiave else ""
+
+
 _STORAGE = settings.RATE_LIMIT_STORAGE_URI or settings.REDIS_URL
 
 # Un secondo e un tentativo solo. Il ripiego in memoria qui sotto scatta quando
@@ -197,7 +209,7 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONRe
     # Quale dei due tetti ha fermato la richiesta: «una persona che insiste»
     # e «un IP che prova in ciclo» sono fatti diversi, e senza questo campo
     # nel log sarebbero indistinguibili quando hanno lo stesso valore.
-    per_persona = getattr(getattr(exc, "limit", None), "key_func", None) is per_email
+    per_persona = getattr(getattr(exc, "limit", None), "key_func", None) in (per_email, per_email_e_ip)
     campi = {"chiave": "email", "email": maschera_email(email_della_richiesta(request))} \
         if per_persona else {"chiave": "ip"}
     evento(

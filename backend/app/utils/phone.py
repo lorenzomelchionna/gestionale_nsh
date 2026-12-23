@@ -17,6 +17,8 @@ DEFAULT_COUNTRY_CODE = "39"  # Italy
 # Loose sanity bound: the shortest Italian numbers are 9 digits, so 6 rejects
 # obvious typos ("333") without second-guessing foreign formats.
 MIN_DIGITS = 6
+# The most E.164 allows.
+MAX_DIGITS = 15
 
 
 class InvalidPhoneNumber(ValueError):
@@ -42,7 +44,7 @@ def to_e164(raw: Optional[str], country_code: str = DEFAULT_COUNTRY_CODE) -> Opt
     explicit_plus = text.startswith("+")
     digits = "".join(ch for ch in text if ch.isdigit())
 
-    if not digits or len(digits) < MIN_DIGITS:
+    if len(digits) < MIN_DIGITS or len(digits.removeprefix("00")) > MAX_DIGITS:
         raise InvalidPhoneNumber(
             f"Numero di telefono non valido: {raw!r}. "
             "Usa il formato +39 333 1234567 oppure 333 1234567."

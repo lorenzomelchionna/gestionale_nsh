@@ -1,8 +1,6 @@
 from typing import Annotated, Optional
-from datetime import datetime, timedelta, timezone
 import logging
-import secrets
-from fastapi import Request, APIRouter, Depends, HTTPException, status
+from fastapi import Request, APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
@@ -15,7 +13,7 @@ from app.audit import (
 from app.database import get_db
 from app.dependencies import get_current_client, sessione_corrente
 from app.logging_config import maschera_email, maschera_telefono
-from app.rate_limit import limite_accesso, limiter, per_email
+from app.rate_limit import limite_accesso, limiter, per_email, per_email_e_ip
 from app.models.client import Client, ClientAccount, scheda_eliminata
 from app.models.user import User
 from app.schemas.client import (
@@ -27,11 +25,11 @@ from app.schemas.common import TokenResponse, MessageResponse, RinnovoSessione
 from app.services.email_verification import (
     CODE_TTL_MINUTES, VerificationError, check_code, issue_code,
 )
-from app.services import cambio_password, client_merge, phone_verification, sessioni_app
+from app.services import cambio_password, client_merge, phone_verification, reset_password as reset, sessioni_app
 from app.services.chat import collega_conversazione
 from app.services.accesso import SCHEDA_ELIMINATA
 from app.services.sessioni_sito import token_per, versione_valida
-from app.utils.auth import decode_token, hash_password, verify_password
+from app.utils.auth import decode_token, hash_password, verifica_a_vuoto, verify_password
 from app.utils.nomi import chiave_nome
 from app.utils.email import send_verification_code_email
 from app.utils.whatsapp import send_verification_code_whatsapp
@@ -42,7 +40,7 @@ router = APIRouter(prefix="/auth", tags=["Client Auth"])
 log = logging.getLogger("nsh.portale")
 
 
-async def _send_code(db: AsyncSession, account: ClientAccount, first_name: str) -> bool:
+async def _send_code(db: AsyncSession, account: ClientAccount) -> bool:
     """
     Issue a fresh code and mail it. Returns whether the mail actually left.
 
@@ -56,7 +54,7 @@ async def _send_code(db: AsyncSession, account: ClientAccount, first_name: str) 
     try:
         with invio("codice_verifica"):
             await send_verification_code_email(
-                account.email, first_name, code, CODE_TTL_MINUTES
+                account.email, code, CODE_TTL_MINUTES
             )
         return True
     except Exception:
@@ -117,20 +115,18 @@ async def register(
         select(ClientAccount).where(ClientAccount.email == payload.email)
     )).scalar_one_or_none()
 
-    if existing and existing.email_verified:
-        raise HTTPException(status_code=400, detail=(
-            "Email già registrata. Accedi con la tua password; se non riesci a "
-            "entrare contatta il salone."
-        ))
-
     # Staff and clients share one sign-in screen, so an address can only mean
     # one account. Salon staff who also want to book do so with another address.
-    staff = await db.execute(select(User).where(User.email == payload.email))
-    if staff.scalar_one_or_none():
-        raise HTTPException(
-            status_code=400,
-            detail="Questa email è già usata dallo staff del salone. Usane un'altra.",
-        )
+    # Stesso messaggio per tutte e due: dire «è dello staff» darebbe a chiunque
+    # l'elenco degli indirizzi con cui si entra nel gestionale.
+    staff = (await db.execute(
+        select(User.id).where(User.email == payload.email)
+    )).scalar_one_or_none()
+    if staff is not None or (existing and existing.email_verified):
+        raise HTTPException(status_code=400, detail=(
+            "Email già registrata. Accedi con la tua password o usa un altro "
+            "indirizzo; se non riesci a entrare contatta il salone."
+        ))
 
     if existing:
         # An unverified account proves nothing about who owns the address, so it
@@ -143,7 +139,7 @@ async def register(
         # WhatsApp che apre l'account. Valgono quelli che arrivano insieme al
         # codice email (`_applica_dati`), password compresa.
         existing.password_hash = await hash_password(payload.password)
-        sent = await _send_code(db, existing, payload.first_name)
+        sent = await _send_code(db, existing)
         # Registrarsi di nuovo su un indirizzo non verificato **riscrive la
         # password** di quell'account. È voluto (vedi sopra), ma è anche il
         # punto in cui qualcuno prova a prendersi l'indirizzo di un altro, e
@@ -185,7 +181,7 @@ async def register(
         account_id=account.id,
     ))
 
-    sent = await _send_code(db, account, payload.first_name)
+    sent = await _send_code(db, account)
     evento(
         REGISTRAZIONE, id_account=account.id,
         email=maschera_email(account.email), tipo="nuovo",
@@ -361,7 +357,7 @@ async def _collega_per_telefono(db: AsyncSession, account: ClientAccount) -> Non
     superstite = min((c for c in tutte if c.is_active), key=lambda c: c.id)
     for altra in tutte:
         if altra.id != superstite.id:
-            await client_merge.esegui(db, superstite.id, altra.id)
+            await client_merge.esegui(db, superstite.id, altra.id, origine_eliminata=True)
 
     # Come per l'email: è il passaggio in cui uno storico cambia
     # proprietario, quindi resta scritto chi, quando e da quali schede.
@@ -389,8 +385,10 @@ async def verify_email(
     questo passo esistesse, o chi lo ha già completato — la prende comunque
     qui, senza aspettare un secondo codice che non serve.
     """
+    # Bloccata: con le richieste mandate tutte insieme ognuna leggerebbe lo
+    # stesso contatore, e cento tentativi costerebbero come uno.
     account = (await db.execute(
-        select(ClientAccount).where(ClientAccount.email == payload.email)
+        select(ClientAccount).where(ClientAccount.email == payload.email).with_for_update()
     )).scalar_one_or_none()
     if not account:
         evento(
@@ -448,8 +446,10 @@ async def verify_phone(
     problema che questa funzionalità chiude, e usarlo per cercare l'account
     lo riaprirebbe.
     """
+    # Bloccata: con le richieste mandate tutte insieme ognuna leggerebbe lo
+    # stesso contatore, e cento tentativi costerebbero come uno.
     account = (await db.execute(
-        select(ClientAccount).where(ClientAccount.email == payload.email)
+        select(ClientAccount).where(ClientAccount.email == payload.email).with_for_update()
     )).scalar_one_or_none()
     if not account:
         evento(
@@ -550,7 +550,8 @@ async def refresh(
 
 
 @router.post("/resend-code", response_model=ResendResult)
-@limiter.limit("3/hour", key_func=per_email)
+@limiter.limit("3/hour", key_func=per_email_e_ip)
+@limiter.limit("10/hour", key_func=per_email)
 @limiter.limit("20/hour")
 async def resend_code(
     request: Request, payload: PasswordResetRequest, db: Annotated[AsyncSession, Depends(get_db)]
@@ -562,10 +563,7 @@ async def resend_code(
 
     sent = True
     if account and not account.email_verified:
-        client = (await db.execute(
-            select(Client).where(Client.account_id == account.id)
-        )).scalar_one_or_none()
-        sent = await _send_code(db, account, client.first_name if client else "")
+        sent = await _send_code(db, account)
 
     # The message is the same for every address; only a genuine send failure
     # changes the answer. See ResendResult for why that trade is worth making.
@@ -672,6 +670,8 @@ async def login(
 ):
     result = await db.execute(select(ClientAccount).where(ClientAccount.email == payload.email))
     account = result.scalar_one_or_none()
+    if account is None:
+        await verifica_a_vuoto(payload.password)
     if not account or not await verify_password(payload.password, account.password_hash):
         login_fallito(
             email=payload.email,
@@ -726,36 +726,48 @@ async def login(
 PERCORSO_RESET = "/booking/reset-password"
 
 
+async def _manda_reset(
+    id_account: int, email: str, nome: str, reset_url: str, id_scheda: Optional[int],
+) -> None:
+    from app.utils.notifications import notify_password_reset
+
+    try:
+        await notify_password_reset(email, nome, reset_url, client_id=id_scheda)
+    except Exception:
+        log.exception(
+            "invio delle istruzioni di reset fallito", extra={"id_account": id_account},
+        )
+
+
 @router.post("/forgot-password", response_model=MessageResponse)
-@limiter.limit("3/hour", key_func=per_email)
+@limiter.limit("3/hour", key_func=per_email_e_ip)
+@limiter.limit("10/hour", key_func=per_email)
 @limiter.limit("10/hour")
 async def forgot_password(
-    request: Request, payload: PasswordResetRequest, db: Annotated[AsyncSession, Depends(get_db)]
+    request: Request, payload: PasswordResetRequest, dopo: BackgroundTasks,
+    db: Annotated[AsyncSession, Depends(get_db)],
 ):
     from app.config import settings
-    from app.utils.notifications import notify_password_reset
 
     result = await db.execute(select(ClientAccount).where(ClientAccount.email == payload.email))
     account = result.scalar_one_or_none()
     if account:
-        token = secrets.token_urlsafe(32)
-        account.reset_token = token
-        account.reset_token_expires = datetime.now(timezone.utc) + timedelta(hours=2)
-        await db.flush()
         # Il token va dopo `#`, non dopo `?`: la parte dopo `#` il browser non
         # la manda al server, quindi non finisce nel registro di nginx a ogni
         # apertura del link. La pagina la legge e la toglie subito
         # dall'indirizzo (`ResetPasswordPage`). Il percorso deve esistere fra
         # le rotte del frontend: fino al 2026-11-11 non c'era, e il link
         # riportava alla home — `test_reset_password_portale.py` lo controlla.
-        reset_url = f"{settings.FRONTEND_URL.rstrip('/')}{PERCORSO_RESET}#token={token}"
-        try:
-            await notify_password_reset(db, account, reset_url)
-        except Exception:
-            log.exception(
-                "invio delle istruzioni di reset fallito",
-                extra={"id_account": account.id},
-            )
+        reset_url = f"{settings.FRONTEND_URL.rstrip('/')}{PERCORSO_RESET}#token={reset.crea(account)}"
+        scheda = (await db.execute(
+            select(Client).where(Client.account_id == account.id)
+        )).scalar_one_or_none()
+        # Dopo la risposta: spedirla prima la farebbe tardare solo per gli
+        # indirizzi registrati, e il tempo direbbe quello che il testo tace.
+        dopo.add_task(
+            _manda_reset, account.id, account.email, scheda.first_name if scheda else "",
+            reset_url, scheda.id if scheda else None,
+        )
         # Solo se l'account esiste: la risposta è volutamente identica nei due
         # casi, e un evento scritto anche per gli indirizzi sconosciuti
         # riempirebbe il registro di righe su indirizzi che non ci riguardano.
@@ -768,23 +780,19 @@ async def forgot_password(
 async def reset_password(
     request: Request, payload: PasswordReset, db: Annotated[AsyncSession, Depends(get_db)]
 ):
-    result = await db.execute(
-        select(ClientAccount).where(ClientAccount.reset_token == payload.token)
-    )
-    account = result.scalar_one_or_none()
-    if not account or not account.reset_token_expires:
-        evento(RESET_ESEGUITO, logging.WARNING, esito="token_non_valido")
-        raise HTTPException(status_code=400, detail="Token non valido")
-    if account.reset_token_expires < datetime.now(timezone.utc):
+    try:
+        account = await reset.account_di(db, payload.token)
+    except reset.TokenScaduto as e:
         evento(
             RESET_ESEGUITO, logging.WARNING,
-            id_account=account.id, esito="token_scaduto",
+            id_account=e.id_account, esito="token_scaduto",
         )
         raise HTTPException(status_code=400, detail="Token scaduto")
+    if account is None:
+        evento(RESET_ESEGUITO, logging.WARNING, esito="token_non_valido")
+        raise HTTPException(status_code=400, detail="Token non valido")
 
     account.password_hash = await hash_password(payload.new_password)
-    account.reset_token = None
-    account.reset_token_expires = None
     await sessioni_app.chiudi_tutte(db, account, "password_cambiata")
     await db.commit()  # prima di rispondere: i telefoni devono essere già fuori
     # Un cambio password riuscito è il singolo evento che più spesso segna il
@@ -799,7 +807,7 @@ async def reset_password(
 
 
 @router.post("/change-password", response_model=Optional[TokenResponse])
-@limiter.limit("10/minute")
+@limiter.limit("10/minute;30/hour")
 async def change_password(
     request: Request,
     payload: ClientPasswordChange,

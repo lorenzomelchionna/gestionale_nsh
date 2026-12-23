@@ -21,6 +21,8 @@ class ClientAccount(Base):
     versione_sessioni: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )
+    # Non più usate dal 2026-12-23: il link è firmato (`services/reset_password.py`).
+    # Restano perché al rilascio la versione vecchia le legge ancora.
     reset_token: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     reset_token_expires: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 

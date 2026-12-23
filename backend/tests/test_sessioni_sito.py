@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from app.services import reset_password
 from app.models.client import Client
 from app.utils.auth import create_access_token, create_refresh_token
 from tests.conftest import (
@@ -76,11 +77,8 @@ class TestStaff:
 
 class TestCliente:
     async def test_link_della_mail(self, client, db, client_account, client_tokens):
-        client_account.reset_token = "prova"
-        client_account.reset_token_expires = datetime.now(timezone.utc) + timedelta(hours=1)
-        await db.commit()
         r = await client.post("/api/public/auth/reset-password",
-                              json={"token": "prova", "new_password": NUOVA})
+                              json={"token": reset_password.crea(client_account), "new_password": NUOVA})
         assert r.status_code == 200
         assert await _dentro(client, client_tokens, PORTALE) == (401, 401)
 

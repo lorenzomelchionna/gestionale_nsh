@@ -25,6 +25,7 @@ import uuid
 from typing import Optional
 
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from app.logging_config import attore, id_richiesta, maschera_email
 
@@ -45,6 +46,10 @@ NUMERO_CORRETTO = "numero_corretto"        # «Numero sbagliato?» prima del cod
 VERIFICA_FALLITA = "verifica_fallita"
 RESET_CHIESTO = "reset_password_chiesto"
 RESET_ESEGUITO = "reset_password_eseguito"
+# Un admin crea, cambia o spegne un accesso dello staff.
+STAFF_MODIFICATO = "accesso_staff_modificato"
+# Password attuale sbagliata da dentro: una sessione rubata che prova.
+CAMBIO_PASSWORD_KO = "cambio_password_fallito"
 # Nomi e telefoni di tutte le clienti di un periodo escono dal gestionale.
 ESPORTAZIONE = "esportazione_appuntamenti"
 # Un admin che prenota o sposta in un giorno di chiusura del salone, sapendolo.
@@ -157,11 +162,12 @@ class RegistroAccessi:
         segno_id = id_richiesta.set(identificativo)
         segno_attore = attore.set("anonimo")
         inizio = time.perf_counter()
-        stato = {"codice": 500}
+        stato = {"codice": 500, "iniziata": False}
 
         async def invia(messaggio):
             if messaggio["type"] == "http.response.start":
                 stato["codice"] = messaggio["status"]
+                stato["iniziata"] = True
                 intestazioni = list(messaggio.get("headers", []))
                 intestazioni.append((b"x-request-id", identificativo.encode()))
                 messaggio = {**messaggio, "headers": intestazioni}
@@ -171,10 +177,10 @@ class RegistroAccessi:
             try:
                 await self.app(scope, receive, invia)
             except Exception:
-                # Il gestore globale in main.py risponde 500 al chiamante; qui
-                # resta la traccia che *quella* richiesta è quella esplosa.
-                # Prima non c'era: senza Sentry configurato un 500 non lasciava
-                # niente dietro di sé.
+                # Si risponde qui e non nel gestore globale di main.py, che sta
+                # fuori da CORS: di là il browser scartava la risposta («errore
+                # di rete») e mancava l'`X-Request-ID`. La riga è una sola, con
+                # lo stack, ed è anche quella che arriva a Sentry.
                 accessi.exception(
                     "richiesta interrotta da un errore",
                     extra={
@@ -185,7 +191,12 @@ class RegistroAccessi:
                         "durata_ms": round((time.perf_counter() - inizio) * 1000, 1),
                     },
                 )
-                raise
+                if stato["iniziata"]:
+                    raise  # metà risposta è già partita: si può solo interrompere
+                await JSONResponse(
+                    status_code=500, content={"detail": "Errore interno del server"},
+                )(scope, receive, invia)
+                return
 
             accessi.log(
                 # Un 500 è un guasto, un 4xx è qualcuno a cui è stato detto di

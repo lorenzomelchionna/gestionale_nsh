@@ -11,8 +11,8 @@ from app.logging_config import maschera_email
 from app.rate_limit import limite_accesso
 from app.models.user import User
 from app.schemas.user import UserLogin, UserOut
-from app.schemas.common import TokenResponse, MessageResponse
-from app.utils.auth import decode_token, verify_password
+from app.schemas.common import RinnovoSessione, TokenResponse, MessageResponse
+from app.utils.auth import decode_token, verifica_a_vuoto, verify_password
 from app.services.sessioni_sito import token_per, versione_valida
 from app.dependencies import get_current_user
 
@@ -26,6 +26,8 @@ async def login(
 ):
     result = await db.execute(select(User).where(User.email == payload.email))
     user = result.scalar_one_or_none()
+    if user is None:
+        await verifica_a_vuoto(payload.password)
     if not user or not await verify_password(payload.password, user.password_hash):
         login_fallito(
             email=payload.email,
@@ -44,10 +46,9 @@ async def login(
 
 
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh_token(payload: dict, db: Annotated[AsyncSession, Depends(get_db)]):
-    token = payload.get("refresh_token", "")
-    data = decode_token(token)
-    if not data or not data.get("refresh"):
+async def refresh_token(payload: RinnovoSessione, db: Annotated[AsyncSession, Depends(get_db)]):
+    data = decode_token(payload.refresh_token)
+    if not data or not data.get("refresh") or data.get("sub") is None:
         evento(TOKEN_RIFIUTATO, motivo="refresh_non_valido", punto="scambio_refresh")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token non valido")
     # A client refresh token carries an id from client_accounts; without this

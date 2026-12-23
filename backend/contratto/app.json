@@ -964,6 +964,16 @@
         "type": "null"
        }
       ]
+     },
+     "portal_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [

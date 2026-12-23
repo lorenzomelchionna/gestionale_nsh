@@ -54,9 +54,9 @@ async def test_gli_account_demo_non_nascono_in_produzione(session_factory, monke
     monkeypatch.setattr(bootstrap, "seed_demo", demo)
     monkeypatch.setenv("SEED_DEMO", "true")
 
-    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr(bootstrap.settings, "APP_ENV", "production")
     await bootstrap.bootstrap()
     assert chiamate == [] and "SEED_DEMO ignorato" in capsys.readouterr().out
-    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setattr(bootstrap.settings, "APP_ENV", "development")
     await bootstrap.bootstrap()
     assert chiamate == ["demo"]

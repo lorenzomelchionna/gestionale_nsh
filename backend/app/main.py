@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy.exc import DBAPIError
 
 from app.version import __version__
 from app.audit import RegistroAccessi
@@ -11,6 +12,7 @@ from app.config import settings
 from app.logging_config import setup_logging
 from app.osservabilita import avvia_sentry
 from app.rate_limit import limiter, rate_limit_handler
+from app.utils.errori_db import errore_di_chi_scrive
 
 # Prima di qualunque altra cosa: da qui in poi anche gli errori di avvio
 # hanno un posto dove finire.
@@ -95,11 +97,10 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_handler)
 
 # Registro degli accessi: una riga per richiesta servita. Aggiunto **prima**
-# di CORS, quindi eseguito per ultimo dei due in ingresso e per primo in
-# uscita — starlette impila i middleware al contrario dell'ordine di
-# registrazione. Non è un dettaglio: registrato dopo, il middleware non
-# vedrebbe le richieste respinte da CORS, che sono proprio quelle su cui uno
-# va a guardare quando qualcosa non torna.
+# di CORS, quindi sta dentro: starlette impila i middleware al contrario
+# dell'ordine di registrazione. Così anche il 500 che risponde lui esce con le
+# intestazioni CORS, e il browser lo legge. Il prezzo è che i preflight, a cui
+# risponde CORS da solo, non finiscono nel registro.
 app.add_middleware(RegistroAccessi)
 
 # CORS — FRONTEND_URL drives production origins; localhost:5173 always allowed for dev
@@ -110,7 +111,30 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Senza, il browser non lascia leggere il nome del file esportato né
+    # l'identificativo da dare a chi cerca un errore nei log.
+    expose_headers=["Content-Disposition", "X-Request-ID"],
 )
+
+
+@app.exception_handler(DBAPIError)
+async def errore_dati(request: Request, exc: DBAPIError):
+    """Un valore che il database rifiuta è un errore di chi l'ha mandato.
+
+    Rete sotto i controlli degli schemi: un testo troppo lungo, un numero fuori
+    misura, un carattere nullo o un id che non esiste più rispondevano 500, e
+    chi lavora non sapeva cosa correggere. Il resto resta un 500.
+    """
+    motivo = errore_di_chi_scrive(exc)
+    if motivo is None:
+        raise exc
+    codice, testo, livello = motivo
+    log.log(
+        livello, "dati rifiutati dal database",
+        exc_info=exc if livello >= logging.ERROR else None,
+        extra={"metodo": request.method, "percorso": request.url.path, "stato": codice},
+    )
+    return JSONResponse(status_code=codice, content={"detail": testo})
 
 
 # Global error handler
@@ -118,11 +142,8 @@ app.add_middleware(
 async def global_exception_handler(request: Request, exc: Exception):
     """La risposta al chiamante resta volutamente muta; il log no.
 
-    Finora questo gestore inghiottiva l'eccezione e restituiva 500 senza
-    scrivere niente da nessuna parte: con `SENTRY_DSN` non configurato — che è
-    stato il caso fino alla 1.8 — un guasto in produzione spariva del tutto, e
-    restava solo una cliente che dice «non funziona». Il `log.error` qui sotto
-    è anche quello che arriva a Sentry, tramite l'integrazione dei log.
+    Ultima rete: gli errori delle rotte li gestisce già `RegistroAccessi`. Qui
+    arriva solo quello che esplode fuori da lì (CORS, `/health`).
 
     `exc_info` porta lo stack completo. Va nei log, non nella risposta: al
     chiamante un percorso di file e un frammento di query direbbero come è

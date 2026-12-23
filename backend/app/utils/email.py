@@ -515,13 +515,18 @@ async def send_moved_email(appointment, prima) -> None:
 
 
 async def send_verification_code_email(
-    to_email: str, first_name: str, code: str, ttl_minutes: int
+    to_email: str, code: str, ttl_minutes: int
 ) -> None:
-    """Email carrying the sign-up confirmation code."""
+    """Email carrying the sign-up confirmation code.
+
+    Senza il nome: a questo punto l'indirizzo non è dimostrato, e un nome
+    scritto da chiunque farebbe della mail del salone un modo di mandare un
+    messaggio proprio a qualcun altro.
+    """
     subject = "Conferma il tuo indirizzo – New Style Hair"
     body = f"""
     <h2>New Style Hair</h2>
-    <p>Ciao {esc(first_name)},</p>
+    <p>Ciao,</p>
     <p>Per completare la registrazione inserisci questo codice:</p>
     <p style="font-size:28px;font-weight:bold;letter-spacing:6px">{esc(code)}</p>
     <p>Il codice è valido per {ttl_minutes} minuti.</p>

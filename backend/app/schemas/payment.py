@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.models.payment import PaymentMethod, PaymentType
 from app.schemas.product import ProdottoVenduto
 from app.services.vendite import totale_righe
+from app.utils.testo import testo_entro
 
 
 IMPORTO_MASSIMO = 100_000
@@ -32,6 +33,11 @@ class PaymentCreate(BaseModel):
         if not isfinite(v) or not 0 < v <= IMPORTO_MASSIMO:
             raise ValueError("L'importo deve essere maggiore di zero")
         return v
+
+    @field_validator("notes")
+    @classmethod
+    def _nota_corta(cls, v: Optional[str]) -> Optional[str]:
+        return testo_entro(500, v, vuoto_ammesso=True)
 
     @model_validator(mode="after")
     def validate_products(self) -> "PaymentCreate":

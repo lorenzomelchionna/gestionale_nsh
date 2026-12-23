@@ -40,7 +40,7 @@ def email_inviate(monkeypatch):
 
     codici: list[tuple[str, str]] = []
 
-    async def finto(to_email, first_name, code, ttl_minutes):
+    async def finto(to_email, code, ttl_minutes):
         codici.append((to_email, code))
 
     monkeypatch.setattr(auth_api, "send_verification_code_email", finto)

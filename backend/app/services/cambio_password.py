@@ -1,9 +1,11 @@
 """Cambiare la propria password: staff e clienti, stesse regole."""
+import logging
 from typing import Optional, Union
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import CAMBIO_PASSWORD_KO, evento
 from app.models.client import ClientAccount
 from app.models.sessione_app import SessioneApp
 from app.models.user import User
@@ -28,6 +30,7 @@ async def cambia(
     chiudere da lontano.
     """
     if not await verify_password(attuale, soggetto.password_hash):
+        evento(CAMBIO_PASSWORD_KO, logging.WARNING, id_account=soggetto.id)
         raise HTTPException(status_code=400, detail="Password attuale non corretta")
     if nuova == attuale:
         raise HTTPException(

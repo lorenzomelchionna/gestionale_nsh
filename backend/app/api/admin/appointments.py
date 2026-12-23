@@ -22,7 +22,8 @@ from app.schemas.appointment import (
 )
 from app.models.payment import Payment, PaymentMethod, PaymentType, incassi_validi
 from app.services.vendite import collega, scala_venduti
-from app.services import modifiche
+from app.services import lista_attesa, modifiche, operazioni
+from app.services.operazioni import CodiceOperazione
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
 from app.utils.notifications import avvisi_su_whatsapp
@@ -59,11 +60,19 @@ def _avvisa_cliente(appointment_id: int, tipo: str, fra: int = 0) -> None:
         )
 
 
-async def _load_appointment(db: AsyncSession, appointment_id: int) -> Appointment:
+async def _load_appointment(
+    db: AsyncSession, appointment_id: int, blocca: bool = False,
+) -> Appointment:
+    """`blocca`: per chi sta per cambiarlo, prima di guardarne lo stato."""
+    if blocca:
+        await modifiche.blocca(db, appointment_id)
     result = await db.execute(
         select(Appointment)
         .options(*appointment_detail_loads())
         .where(Appointment.id == appointment_id)
+        # Dopo una scrittura la risposta deve dire com'è adesso, non com'era
+        # in memoria.
+        .execution_options(populate_existing=True)
     )
     a = result.scalar_one_or_none()
     if not a:
@@ -119,7 +128,12 @@ async def list_appointments(
     if client_id:
         q = q.where(Appointment.client_id == client_id)
     if status_filter:
-        q = q.where(Appointment.status == status_filter)
+        # Non un enum nella firma: per le app installate sarebbe una
+        # restrizione del contratto.
+        try:
+            q = q.where(Appointment.status == AppointmentStatus(status_filter))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Stato sconosciuto")
     if search:
         # Nome, cognome o telefono: al banco si cerca con quello che si ha in
         # mano, che è una delle tre cose e non si sa mai quale.
@@ -291,6 +305,30 @@ async def _sovrapposizione(
     )
 
 
+def _in_ordine(inizio: datetime, fine: datetime) -> tuple[datetime, datetime]:
+    """Gli istanti da salvare. Un appuntamento che finisce prima di cominciare
+    non occupa nessuno slot, e il portale venderebbe la stessa ora."""
+    inizio, fine = istante_da_ingresso(inizio), istante_da_ingresso(fine)
+    if fine <= inizio:
+        raise HTTPException(status_code=400, detail="L'ora di fine deve essere dopo quella di inizio")
+    return inizio, fine
+
+
+async def _servizi(db: AsyncSession, ids: List[int]) -> List[Service]:
+    trovati = {
+        s.id: s for s in (await db.execute(select(Service).where(Service.id.in_(ids)))).scalars()
+    }
+    for sid in ids:
+        if sid not in trovati:
+            raise HTTPException(status_code=400, detail=f"Servizio {sid} non trovato")
+    return [trovati[sid] for sid in ids]
+
+
+async def _collaboratore(db: AsyncSession, collaborator_id: int) -> None:
+    if await db.get(Collaborator, collaborator_id) is None:
+        raise HTTPException(status_code=400, detail="Collaboratore non trovato")
+
+
 @router.post("", response_model=AppointmentOutWithNames, status_code=status.HTTP_201_CREATED)
 async def create_appointment(
     payload: AppointmentCreate,
@@ -299,29 +337,33 @@ async def create_appointment(
     current_user: Annotated[User, Depends(get_current_user)],
     forza_chiusura: ForzaChiusura = False,
     controlla_sovrapposizioni: ControllaSovrapposizioni = False,
+    codice: CodiceOperazione = None,
 ):
-    await _controlla_chiusura(db, payload.start_time, current_user, forza_chiusura)
-    # Validate services exist
-    services = []
-    for sid in payload.service_ids:
-        r = await db.execute(select(Service).where(Service.id == sid))
-        svc = r.scalar_one_or_none()
-        if not svc:
-            raise HTTPException(status_code=400, detail=f"Servizio {sid} non trovato")
-        services.append(svc)
+    fatto = await operazioni.gia_fatta(db, codice, current_user.id, "appuntamento")
+    if fatto is not None:
+        return await _risposta(db, await _load_appointment(db, fatto))
+    inizio, fine = _in_ordine(payload.start_time, payload.end_time)
+    if await db.get(Client, payload.client_id) is None:
+        raise HTTPException(status_code=400, detail="Cliente non trovata")
+    await _collaboratore(db, payload.collaborator_id)
+    services = await _servizi(db, payload.service_ids)
+    await _controlla_chiusura(db, inizio, current_user, forza_chiusura)
 
     conflitto = await _sovrapposizione(
-        db, payload.collaborator_id, payload.start_time, payload.end_time,
+        db, payload.collaborator_id, inizio, fine,
         services, [], controlla_sovrapposizioni,
     )
     if conflitto is not None:
+        # Non è un errore per chi gestisce la transazione, ma il codice non va
+        # tenuto: chi insiste lo rimanda.
+        await db.rollback()
         return conflitto
 
     appt = Appointment(
         client_id=payload.client_id,
         collaborator_id=payload.collaborator_id,
-        start_time=payload.start_time,
-        end_time=payload.end_time,
+        start_time=inizio,
+        end_time=fine,
         notes=payload.notes,
         status=AppointmentStatus.confirmed,
         origin=payload.origin,
@@ -339,6 +381,8 @@ async def create_appointment(
     # appointment from its own transaction, so an id queued while this one is
     # still open points at a row it cannot see — and the client's confirmation
     # is dropped in silence.
+    await lista_attesa.soddisfa(db, appt.client_id, payload.service_ids)
+    await operazioni.ricorda(db, codice, appt.id)
     await db.commit()
     dopo.add_task(_trigger_booking_confirmation, appt.id)
 
@@ -366,11 +410,31 @@ async def update_appointment(
 ):
     # La riga prima dell'agenda, come fa la cliente che chiede una modifica:
     # presi in ordine opposto, i due blocchi si aspetterebbero a vicenda.
-    await db.execute(
-        select(Appointment.id).where(Appointment.id == appointment_id).with_for_update()
-    )
-    a = await _load_appointment(db, appointment_id)
+    a = await _load_appointment(db, appointment_id, blocca=True)
     dati = payload.model_dump(exclude_unset=True, exclude={"service_ids"})
+    for campo in ("start_time", "end_time"):
+        if dati.get(campo) is not None:
+            dati[campo] = istante_da_ingresso(dati[campo])
+    # Le note si scrivono anche dopo; quando, con chi e cosa no. Una visita
+    # chiusa è già stata pagata su quei servizi, e una annullata è stata detta
+    # alla cliente così com'era.
+    if a.status in modifiche.FINITI and (
+        payload.service_ids is not None
+        or any(
+            dati.get(c) is not None and dati[c] != getattr(a, c)
+            for c in ("start_time", "end_time", "collaborator_id")
+        )
+    ):
+        raise HTTPException(
+            status_code=400, detail="L'appuntamento è già chiuso: si possono cambiare solo le note",
+        )
+    if dati.get("collaborator_id") is not None and dati["collaborator_id"] != a.collaborator_id:
+        await _collaboratore(db, dati["collaborator_id"])
+    nuovi_servizi = None
+    if payload.service_ids is not None:
+        if not payload.service_ids:
+            raise HTTPException(status_code=400, detail="Scegli almeno un servizio")
+        nuovi_servizi = await _servizi(db, payload.service_ids)
     # Solo se cambia giorno: correggere le note di un appuntamento già preso
     # in un giorno poi chiuso non deve diventare impossibile.
     if dati.get("start_time") is not None:
@@ -378,14 +442,16 @@ async def update_appointment(
         if nuovo != ora_salone(a.start_time).date():
             await _controlla_chiusura(db, dati["start_time"], current_user, forza_chiusura)
     chi = dati.get("collaborator_id") or a.collaborator_id
-    inizio = istante_da_ingresso(dati.get("start_time") or a.start_time)
-    fine = istante_da_ingresso(dati.get("end_time") or a.end_time)
+    inizio, fine = dati.get("start_time") or a.start_time, dati.get("end_time") or a.end_time
+    if (inizio, fine) != (a.start_time, a.end_time):
+        _in_ordine(inizio, fine)
     # Restando dentro il proprio posto («Termina prima», una nota) non si può
     # finire addosso a nessuno che non ci fosse già.
     if chi != a.collaborator_id or inizio < a.start_time or fine > a.end_time:
         conflitto = await _sovrapposizione(
             db, chi, inizio, fine,
-            [s.service for s in a.appointment_services if s.service is not None],
+            nuovi_servizi if nuovi_servizi is not None
+            else [s.service for s in a.appointment_services if s.service is not None],
             # Una modifica chiesta dalla cliente non si scontra con
             # l'appuntamento che sostituirà.
             [i for i in (a.id, a.replaces_appointment_id) if i is not None],
@@ -407,41 +473,32 @@ async def update_appointment(
     spostato = (
         a.status == AppointmentStatus.confirmed
         and dati.get("start_time") is not None
-        and istante_da_ingresso(dati["start_time"]) != inizio_prima
+        and dati["start_time"] != inizio_prima
     )
     if spostato and a.spostato_da is None:
         a.spostato_da = inizio_prima
 
-    if payload.service_ids is not None:
+    if nuovi_servizi is not None:
+        # I servizi che c'erano già tengono il prezzo concordato.
+        concordati: dict[int, list[float]] = {}
         for s in a.appointment_services:
+            concordati.setdefault(s.service_id, []).append(s.price_snapshot)
+        for s in list(a.appointment_services):
             await db.delete(s)
         await db.flush()
-        for sid in payload.service_ids:
-            r = await db.execute(select(Service).where(Service.id == sid))
-            svc = r.scalar_one_or_none()
-            if svc:
-                db.add(AppointmentService(
-                    appointment_id=a.id,
-                    service_id=svc.id,
-                    price_snapshot=float(svc.price),
-                ))
+        for svc in nuovi_servizi:
+            prima = concordati.get(svc.id)
+            db.add(AppointmentService(
+                appointment_id=a.id,
+                service_id=svc.id,
+                price_snapshot=prima.pop(0) if prima else float(svc.price),
+            ))
     if spostato:
         from app.tasks.reminders import ATTESA_SPOSTAMENTO
         await db.commit()
         dopo.add_task(_avvisa_cliente, appointment_id, "spostamento", fra=ATTESA_SPOSTAMENTO)
     await db.flush()
     return await _risposta(db, await _load_appointment(db, appointment_id))
-
-
-@router.delete("/{appointment_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_appointment(
-    appointment_id: int,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
-):
-    a = await _load_appointment(db, appointment_id)
-    a.status = AppointmentStatus.cancelled
-    await modifiche.annulla_richieste_aperte(db, a)
 
 
 @router.post("/{appointment_id}/confirm", response_model=AppointmentOutWithNames)
@@ -451,13 +508,14 @@ async def confirm_appointment(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    a = await _load_appointment(db, appointment_id)
+    a = await _load_appointment(db, appointment_id, blocca=True)
     if a.status != AppointmentStatus.pending:
         raise HTTPException(status_code=400, detail="Solo gli appuntamenti 'in attesa' possono essere confermati")
     a.status = AppointmentStatus.confirmed
     # Una richiesta di modifica della cliente: confermarla annulla
     # l'appuntamento che sostituisce, nella stessa transazione.
     await modifiche.applica_sostituzione(db, a)
+    await lista_attesa.soddisfa(db, a.client_id, [s.service_id for s in a.appointment_services])
     # The row already exists here, so the worker would find it — but with the
     # old status. Committing first also means a request that fails afterwards
     # cannot leave the client holding a confirmation for an appointment that
@@ -475,7 +533,7 @@ async def cancel_appointment(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    a = await _load_appointment(db, appointment_id)
+    a = await _load_appointment(db, appointment_id, blocca=True)
     if a.status in (AppointmentStatus.completed, AppointmentStatus.cancelled, AppointmentStatus.rejected):
         raise HTTPException(status_code=400, detail="Appuntamento già terminato")
     # Una richiesta mai confermata non è un appuntamento annullato.
@@ -496,7 +554,7 @@ async def reject_appointment(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    a = await _load_appointment(db, appointment_id)
+    a = await _load_appointment(db, appointment_id, blocca=True)
     if a.status not in (AppointmentStatus.pending, AppointmentStatus.confirmed):
         raise HTTPException(status_code=400, detail="Stato non valido per il rifiuto")
     # Una richiesta mai confermata non è un appuntamento annullato.
@@ -513,13 +571,24 @@ async def reject_appointment(
 async def reschedule_appointment(
     appointment_id: int,
     payload: AppointmentReschedule,
+    dopo: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    a = await _load_appointment(db, appointment_id)
+    """Propone un altro orario: lo accetta o lo rifiuta la cliente dal portale.
+
+    Nessuna schermata la usa; resta perché è nel contratto dell'app.
+    """
+    a = await _load_appointment(db, appointment_id, blocca=True)
+    if a.status in modifiche.FINITI:
+        raise HTTPException(status_code=400, detail="Appuntamento già terminato")
+    proposta = istante_da_ingresso(payload.alternative_time)
+    if proposta <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="L'orario proposto è già passato")
     a.status = AppointmentStatus.rescheduled
-    a.alternative_time = payload.alternative_time
-    await db.flush()
+    a.alternative_time = proposta
+    await db.commit()
+    dopo.add_task(_avvisa_cliente, appointment_id, "proposta")
     return await _risposta(db, await _load_appointment(db, appointment_id))
 
 
@@ -551,10 +620,7 @@ async def checkout_appointment(
     """
     # La riga bloccata prima di guardare se è già pagato: due richieste
     # insieme vedrebbero entrambe «non ancora» e incasserebbero entrambe.
-    await db.execute(
-        select(Appointment.id).where(Appointment.id == appointment_id).with_for_update()
-    )
-    a = await _load_appointment(db, appointment_id)
+    a = await _load_appointment(db, appointment_id, blocca=True)
     if a.status not in (AppointmentStatus.confirmed, AppointmentStatus.completed):
         raise HTTPException(
             status_code=400,
@@ -588,6 +654,7 @@ async def checkout_appointment(
         nota = (payload.visit_notes or "").strip()
         if nota:
             a.visit_notes = nota
+        await modifiche.annulla_richieste_aperte(db, a, modifiche.VISITA_FATTA)
 
     # `appointment=a` lo mette anche in `a.payments`, che la risposta legge;
     # `db.add` perché in SQLAlchemy 2 la relazione da sola non lo salva.
@@ -647,7 +714,7 @@ async def complete_appointment(
     Il corpo è facoltativo: «segna completato» senza scrivere niente deve
     restare un clic solo, che è come lo si usa quando il salone è pieno.
     """
-    a = await _load_appointment(db, appointment_id)
+    a = await _load_appointment(db, appointment_id, blocca=True)
     if a.status != AppointmentStatus.confirmed:
         raise HTTPException(status_code=400, detail="Solo gli appuntamenti confermati possono essere completati")
     a.status = AppointmentStatus.completed
@@ -657,5 +724,6 @@ async def complete_appointment(
         # «cancella quello che c'era»: la nota si svuota dal PUT, di proposito.
         if nota:
             a.visit_notes = nota
+    await modifiche.annulla_richieste_aperte(db, a, modifiche.VISITA_FATTA)
     await db.flush()
     return await _risposta(db, await _load_appointment(db, appointment_id))

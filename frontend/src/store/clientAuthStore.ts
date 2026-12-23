@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { queryClient } from '@/services/cache'
 
 /**
  * La sessione della cliente sul portale, separata da quella dello staff.
@@ -52,3 +53,8 @@ export const useClientAuth = create<ClientAuthState>()(
     { name: 'client-auth' }
   )
 )
+
+// Esce una cliente o ne entra un'altra: via i dati di quella di prima.
+useClientAuth.subscribe((ora, prima) => {
+  if (ora.email !== prima.email) queryClient.clear()
+})

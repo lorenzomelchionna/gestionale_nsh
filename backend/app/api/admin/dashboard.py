@@ -79,11 +79,12 @@ async def get_stats(
         giorno_a = fine_periodo
         end = istante(giorno_a + timedelta(days=1), time.min)
     else:
-        # Il periodo in corso, come sempre. "Oggi" copre l'intera giornata
-        # del salone, comprese le ore future; le altre finestre restano "da
-        # inizio periodo a adesso": un dato di domani non è ancora successo.
+        # Il periodo in corso: fino a stasera, comprese le ore che mancano.
+        # Lo stesso per tutti — con «fino ad adesso» per settimana e mese, di
+        # mattina «Oggi» contava più appuntamenti della «Settimana» — e per il
+        # grafico dell'anno. Un dato di domani non è ancora successo.
         giorno_a = oggi
-        end = istante(oggi + timedelta(days=1), time.min) if period == "today" else now
+        end = istante(oggi + timedelta(days=1), time.min)
 
     start = istante(giorno_da, time.min)
 
@@ -204,6 +205,10 @@ async def yearly_chart(
     # negli ultimi secondi del 31 dicembre e nei primi del 1° gennaio, ma è
     # lo stesso meccanismo di tutto il resto di questa funzione.
     target_year = year or ora_salone(adesso()).year
+    # Fino a stasera, come `get_stats`: gli appuntamenti e le spese di domani
+    # nel grafico e non nel riquadro facevano due totali diversi in una pagina.
+    oggi = ora_salone(adesso()).date()
+    domani = istante(oggi + timedelta(days=1), time.min)
 
     # Come in `revenue_chart`: `extract()` su una colonna `timestamptz` usa
     # il `TimeZone` di sessione (UTC), non il fuso del salone.
@@ -228,7 +233,7 @@ async def yearly_chart(
             extract("month", Expense.date).label("month"),
             func.sum(Expense.amount).label("expenses"),
         )
-        .where(extract("year", Expense.date) == target_year)
+        .where(extract("year", Expense.date) == target_year, Expense.date <= oggi)
         .group_by(extract("month", Expense.date))
         .order_by(extract("month", Expense.date))
     )
@@ -243,6 +248,7 @@ async def yearly_chart(
         .where(
             and_(
                 extract("year", appuntamento_ora_salone) == target_year,
+                Appointment.start_time < domani,
                 Appointment.status.in_([AppointmentStatus.confirmed, AppointmentStatus.completed]),
             )
         )

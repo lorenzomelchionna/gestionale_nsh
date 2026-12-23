@@ -120,6 +120,18 @@ def allegati_dal_webhook(params: dict[str, str]) -> list[dict[str, str]]:
     return allegati
 
 
+def senza_testo(params: dict[str, str]) -> str:
+    """Cosa scrivere in chat quando arriva qualcosa senza testo né allegati:
+    una posizione, un contatto, un tipo che Twilio non passa. Senza, il salone
+    non saprebbe nemmeno che ha scritto."""
+    try:
+        lat, lon = float(params["Latitude"]), float(params["Longitude"])
+    except (KeyError, ValueError):
+        return "[Ha mandato un messaggio che qui non si può vedere: chiedile di scriverlo]"
+    luogo = params.get("Label") or params.get("Address") or ""
+    return f"📍 Posizione{': ' + luogo if luogo else ''} https://maps.google.com/?q={lat},{lon}"
+
+
 @router.post("/webhook")
 async def whatsapp_webhook(
     request: Request,
@@ -167,7 +179,9 @@ async def whatsapp_webhook(
     # Una foto o un vocale arrivano con `Body` vuoto. Finché qui si chiedeva
     # solo il testo, venivano scartati per intero: al salone non restava
     # nemmeno la traccia che qualcuno avesse scritto.
-    if from_phone and (body or media):
+    if from_phone and not (body or media):
+        body = senza_testo(params)
+    if from_phone:
         messaggio = await record_inbound(
             db,
             from_phone=from_phone,

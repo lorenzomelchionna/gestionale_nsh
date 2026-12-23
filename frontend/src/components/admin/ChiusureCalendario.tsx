@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import {
-  addDays, addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format,
-  isSameMonth, parseISO, startOfMonth, startOfWeek, subMonths,
+  addDays, addMonths, eachDayOfInterval, endOfMonth, endOfWeek, format, isSameMonth,
+  startOfMonth, startOfWeek, subMonths,
 } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { CalendarDays, X } from 'lucide-react'
 import clsx from 'clsx'
 import type { ChiusuraSalone } from '@/types'
+import { adesso, parseISO } from '@/utils/ora'
 
 const WEEKDAYS = ['L', 'M', 'M', 'G', 'V', 'S', 'D']
 const iso = (d: Date) => format(d, 'yyyy-MM-dd')
@@ -60,8 +61,8 @@ export default function ChiusureCalendario({ value, onChange, closedWeekdays }: 
   closedWeekdays: number[]
 }) {
   const [aperto, setAperto] = useState(false)
-  const [mese, setMese] = useState(() => startOfMonth(new Date()))
-  const oggi = iso(new Date())
+  const [mese, setMese] = useState(() => startOfMonth(adesso()))
+  const oggi = iso(adesso())
   const chiusi = useMemo(() => giorni(value), [value])
 
   const griglia = useMemo(() => eachDayOfInterval({
@@ -98,7 +99,7 @@ export default function ChiusureCalendario({ value, onChange, closedWeekdays }: 
               <button
                 type="button"
                 onClick={() => setMese(m => subMonths(m, 1))}
-                disabled={isSameMonth(mese, new Date())}
+                disabled={isSameMonth(mese, adesso())}
                 className="px-3 py-1.5 text-muted-foreground hover:bg-foreground/[0.05]
                            disabled:opacity-30 disabled:pointer-events-none transition-colors"
                 aria-label="Mese precedente"

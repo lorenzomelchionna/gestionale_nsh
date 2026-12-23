@@ -13,10 +13,12 @@ out of its own management area:
 from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audit import RESET_ESEGUITO, STAFF_MODIFICATO, evento
 from app.database import get_db
+from app.logging_config import maschera_email
 from app.dependencies import get_current_user, require_admin, sessione_corrente
 from app.models.client import ClientAccount
 from app.models.collaborator import Collaborator
@@ -46,13 +48,37 @@ async def _decorate(db: AsyncSession, user: User) -> UserWithCollaborator:
     return out
 
 
-async def _count_active_admins(db: AsyncSession, excluding: Optional[int] = None) -> int:
-    q = select(func.count()).select_from(User).where(
-        User.role == UserRole.admin, User.is_active == True  # noqa: E712
-    )
+async def _other_active_admins(db: AsyncSession, excluding: int) -> int:
+    """Le righe degli admin restano bloccate fino al commit: due che si
+    disattivano a vicenda nello stesso momento vedrebbero ognuno l'altro ancora
+    attivo, e il salone resterebbe senza nessuno."""
+    ids = (await db.execute(
+        select(User.id)
+        .where(User.role == UserRole.admin, User.is_active == True)  # noqa: E712
+        .order_by(User.id)
+        .with_for_update()
+    )).scalars().all()
+    return len([i for i in ids if i != excluding])
+
+
+async def _email_free(db: AsyncSession, email: str, excluding: Optional[int] = None) -> None:
+    """Refuse an address already in use.
+
+    Staff and clients sign in from the same screen, so one address cannot mean
+    two accounts — the login would have to guess which one was meant.
+    """
+    q = select(User.id).where(User.email == email)
     if excluding is not None:
         q = q.where(User.id != excluding)
-    return (await db.execute(q)).scalar_one()
+    if (await db.execute(q)).first():
+        raise HTTPException(status_code=400, detail="Email già usata da un altro account")
+    if (await db.execute(
+        select(ClientAccount.id).where(ClientAccount.email == email)
+    )).first():
+        raise HTTPException(
+            status_code=400,
+            detail="Email già usata da un account cliente del portale prenotazioni",
+        )
 
 
 async def _load(db: AsyncSession, user_id: int) -> User:
@@ -77,22 +103,7 @@ async def create_member(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
 ):
-    existing = (await db.execute(
-        select(User).where(User.email == payload.email)
-    )).scalar_one_or_none()
-    if existing:
-        raise HTTPException(status_code=400, detail="Email già usata da un altro account")
-
-    # Staff and clients sign in from the same screen, so one address cannot
-    # mean two accounts — the login would have to guess which one was meant.
-    portal_account = (await db.execute(
-        select(ClientAccount).where(ClientAccount.email == payload.email)
-    )).scalar_one_or_none()
-    if portal_account:
-        raise HTTPException(
-            status_code=400,
-            detail="Email già usata da un account cliente del portale prenotazioni",
-        )
+    await _email_free(db, payload.email)
 
     user = User(
         email=payload.email,
@@ -115,6 +126,10 @@ async def create_member(
         collab.user_id = user.id
 
     await db.flush()
+    evento(
+        STAFF_MODIFICATO, azione="creato", id_account=user.id,
+        email=maschera_email(user.email), ruolo=user.role.value,
+    )
     return await _decorate(db, user)
 
 
@@ -143,20 +158,20 @@ async def update_member(
         user.role == UserRole.admin
         and (data.get("is_active") is False or data.get("role") == UserRole.collaborator)
     )
-    if losing_admin and await _count_active_admins(db, excluding=user.id) == 0:
+    if losing_admin and await _other_active_admins(db, excluding=user.id) == 0:
         raise HTTPException(
             status_code=400, detail="Deve restare almeno un amministratore attivo"
         )
 
-    if "email" in data and data["email"] != user.email:
-        clash = (await db.execute(
-            select(User).where(User.email == data["email"], User.id != user.id)
-        )).scalar_one_or_none()
-        if clash:
-            raise HTTPException(status_code=400, detail="Email già usata da un altro account")
+    if data.get("email") and data["email"] != user.email:
+        await _email_free(db, data["email"], excluding=user.id)
 
     applica(user, data)
     await db.flush()
+    evento(
+        STAFF_MODIFICATO, azione="modificato", id_account=user.id,
+        campi=sorted(data), ruolo=user.role.value, attivo=user.is_active,
+    )
     if not user.is_active:
         # Le richieste le rifiuta già il controllo su `is_active`. Chiuderle
         # serve a non farle riaprire da sole il giorno che torna attivo.
@@ -179,10 +194,14 @@ async def reset_password(
     # Prima di rispondere: il commit di `get_db` arriva dopo, e «fatto» deve
     # voler dire che quel telefono è già fuori.
     await db.commit()
+    evento(
+        RESET_ESEGUITO, tipo="staff", id_account=user.id,
+        email=maschera_email(user.email), esito="ok", via="admin",
+    )
 
 
 @router.post("/me/password", response_model=Optional[TokenResponse])
-@limiter.limit("10/minute")
+@limiter.limit("10/minute;30/hour")
 async def change_own_password(
     request: Request,
     payload: PasswordChange,
@@ -194,10 +213,15 @@ async def change_own_password(
     Every other browser and phone is signed out; the caller gets new tokens
     and stays in.
     """
-    return await cambio_password.cambia(
+    esito = await cambio_password.cambia(
         db, current_user, payload.current_password, payload.new_password,
         questa=sessione_corrente.get(),
     )
+    evento(
+        RESET_ESEGUITO, tipo="staff", id_account=current_user.id,
+        email=maschera_email(current_user.email), esito="ok", via="impostazioni",
+    )
+    return esito
 
 
 @router.get("/{user_id}/app-sessions", response_model=List[SessioneOut])

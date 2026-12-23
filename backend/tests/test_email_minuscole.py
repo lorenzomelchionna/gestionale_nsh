@@ -36,7 +36,7 @@ async def test_niente_secondo_account(client, db, client_account):
 async def test_l_indirizzo_dello_staff_resta_riservato(client, admin_user):
     r = await client.post("/api/public/auth/register", json=_registrazione(admin_user.email.title()))
     assert r.status_code == 400
-    assert "staff" in r.json()["detail"]
+    assert "già registrata" in r.json()["detail"]
 
 
 async def test_in_tabella_minuscola_anche_senza_passare_dagli_schemi(client, db, admin_tokens):

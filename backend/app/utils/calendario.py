@@ -148,7 +148,9 @@ def firma(appointment_id: int) -> str:
 
 
 def firma_valida(appointment_id: int, data: str | None) -> bool:
-    return bool(data) and hmac.compare_digest(firma(appointment_id), data)
+    return bool(data) and hmac.compare_digest(
+        firma(appointment_id).encode(), data.encode()
+    )
 
 
 def link_ics(appointment) -> str:

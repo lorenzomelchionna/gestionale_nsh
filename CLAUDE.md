@@ -258,6 +258,13 @@ messaggi (`feat:`, `fix:`, …) non è estetica:
 correzioni e cambiamenti incompatibili; documentazione e manutenzione
 contano per il numero ma non per le note.
 
+**Pagina «Novità»** (si apre toccando la versione): le voci si scrivono a
+mano in `frontend/src/config/novita.json`, in italiano per chi lavora in
+salone, sotto una voce `"versione": "prossima", "data": null` in cima
+all'elenco. Al rilascio lo script ci mette numero e data. Senza voci nuove la
+pagina resta com'è, e va bene: un rilascio di sola manutenzione non ha niente
+da dire a chi lo usa.
+
 Il job **Versione** controlla che i file dicano la stessa versione e che il
 CHANGELOG ne abbia la voce; sulla PR verso `main` anche che la versione
 **salga** rispetto a `main`: un rilascio preparato senza lo script non
@@ -392,6 +399,13 @@ SMTP_USER=...
 SMTP_PASSWORD=...
 FRONTEND_URL=http://localhost:5173
 ```
+
+## Orari nel frontend
+
+Sempre quelli del salone, anche da un dispositivo con un altro fuso:
+`parseISO` e `adesso()` si prendono da `@/utils/ora`, **non** da date-fns, e
+una data si copia con `toDate`, non con `new Date(x)`, che la riporta al fuso
+del dispositivo.
 
 ## Vite proxy
 

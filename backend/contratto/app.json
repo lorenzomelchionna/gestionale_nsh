@@ -964,6 +964,16 @@
         "type": "null"
        }
       ]
+     },
+     "portal_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
@@ -1215,6 +1225,10 @@
    },
    "ConversationDetail": {
     "properties": {
+     "altri_messaggi": {
+      "default": false,
+      "type": "boolean"
+     },
      "can_reply_freely": {
       "default": false,
       "type": "boolean"
@@ -3480,6 +3494,21 @@
        "default": false,
        "type": "boolean"
       }
+     },
+     {
+      "in": "header",
+      "name": "X-Operazione",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
      }
     ],
     "requestBody": {
@@ -3865,6 +3894,21 @@
      },
      {
       "in": "query",
+      "name": "exclude_replaced_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     {
+      "in": "query",
       "name": "service_ids",
       "required": false,
       "schema": {
@@ -3937,6 +3981,21 @@
       "required": true,
       "schema": {
        "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "prima_di",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
       }
      }
     ],
@@ -4509,6 +4568,23 @@
   },
   "/api/admin/payments": {
    "post": {
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-Operazione",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -4619,6 +4695,23 @@
   },
   "/api/admin/products/movements": {
    "post": {
+    "parameters": [
+     {
+      "in": "header",
+      "name": "X-Operazione",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {

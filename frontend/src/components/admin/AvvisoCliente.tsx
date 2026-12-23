@@ -1,5 +1,6 @@
-import { isPast, parseISO } from 'date-fns'
+import { isPast } from 'date-fns'
 import type { Appointment } from '@/types'
+import { parseISO } from '@/utils/ora'
 
 /**
  * Cosa succede alla cliente se il salone rifiuta, annulla o sposta: le arriva

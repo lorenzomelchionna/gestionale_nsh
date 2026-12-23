@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { NonCaricato } from '@/components/ui'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -12,8 +12,9 @@ import {
 import clsx from 'clsx'
 import CambiaPasswordSheet from '@/components/CambiaPasswordSheet'
 import { MIN_PASSWORD } from '@/config/password'
-import type { Appointment, WaitlistEntry } from '@/types'
+import type { Appointment, WaitlistEntryWithNames } from '@/types'
 import { TELEFONO } from '@/config/business'
+import { adesso, parseISO } from '@/utils/ora'
 
 const STATUS_LABELS: Record<string, string> = {
   pending: 'In attesa',
@@ -22,6 +23,14 @@ const STATUS_LABELS: Record<string, string> = {
   rescheduled: 'Proposta alternativa',
   completed: 'Completato',
   cancelled: 'Annullato',
+}
+
+/** Nello storico, quello che non è stato una visita. */
+const NON_AVVENUTA: Record<string, string> = {
+  pending: 'Mai confermata',
+  rescheduled: 'Mai confermata',
+  rejected: 'Non accettata',
+  cancelled: 'Annullata',
 }
 
 /** Il messaggio del salone (`HTTPException.detail`), non un genericone: un
@@ -63,7 +72,7 @@ export default function BookingAccountPage() {
 
   const navigate = useNavigate()
   const [cambiaPassword, setCambiaPassword] = useState(false)
-  const now = new Date()
+  const now = adesso()
   // Le richieste di modifica (2026-10-13) si mostrano dentro l'appuntamento
   // che cambierebbero, non come una prenotazione in più: per la cliente è
   // ancora un appuntamento solo, con una domanda aperta.
@@ -77,13 +86,28 @@ export default function BookingAccountPage() {
       if (!prima || prima.created_at < a.created_at) modificheRifiutate.set(a.replaces_appointment_id, a)
     }
   }
-  const upcoming = appointments?.filter(a =>
-    ['pending', 'confirmed', 'rescheduled'].includes(a.status) && parseISO(a.start_time) > now
+  const aperti = appointments?.filter(a =>
+    ['pending', 'confirmed', 'rescheduled'].includes(a.status)
+    // Una proposta vale per l'orario proposto, non per quello di prima.
+    && parseISO((a.status === 'rescheduled' && a.alternative_time) || a.start_time) > now
     && !(a.status === 'pending' && a.replaces_appointment_id
          && appointments.some(o => o.id === a.replaces_appointment_id && o.status === 'confirmed'))
   ) ?? []
+  const proposte = aperti.filter(a => a.status === 'rescheduled' && a.alternative_time)
+  const upcoming = aperti.filter(a => a.status !== 'rescheduled')
+  // Le richieste a cui il salone ha detto di no, finché il giorno non è
+  // passato: prima sparivano senza una parola.
+  const rifiutate = appointments?.filter(a =>
+    a.status === 'rejected' && !a.replaces_appointment_id && parseISO(a.start_time) > now
+  ) ?? []
+  // Una modifica accettata prende il posto dell'appuntamento di prima, che
+  // resta annullato: nello storico ne basta uno.
+  const sostituiti = new Set((appointments ?? [])
+    .filter(a => ['confirmed', 'completed'].includes(a.status))
+    .map(a => a.replaces_appointment_id))
   const past = appointments?.filter(a =>
-    a.status === 'completed' || parseISO(a.start_time) <= now
+    !aperti.includes(a) && !rifiutate.includes(a) && !sostituiti.has(a.id)
+    && !(a.replaces_appointment_id && !['confirmed', 'completed'].includes(a.status))
   ) ?? []
 
   return (
@@ -97,7 +121,7 @@ export default function BookingAccountPage() {
 
       {/* A proposed time is the one thing on this page that asks something of
           the client, so it leads and it is the only gold-edged panel. */}
-      {upcoming.filter(a => a.status === 'rescheduled').map(a => (
+      {proposte.map(a => (
         <div key={a.id} className="panel border-primary bg-primary/10 p-5 flex flex-col gap-2.5">
           <span className="kicker text-primary-dark">Nuovo orario proposto</span>
           <p className="font-heading text-[19px] leading-snug tracking-[0.03em] text-foreground first-letter:uppercase">
@@ -109,13 +133,15 @@ export default function BookingAccountPage() {
           </p>
           <div className="flex gap-2 mt-1">
             <button
-              onClick={() => acceptMut.mutate(a.id)}
+              onClick={() => { rejectMut.reset(); acceptMut.mutate(a.id) }}
+              disabled={acceptMut.isPending || rejectMut.isPending}
               className="btn-primary btn-sm flex-1"
             >
               <Check className="w-3.5 h-3.5" /> Accetta
             </button>
             <button
-              onClick={() => rejectMut.mutate(a.id)}
+              onClick={() => { acceptMut.reset(); rejectMut.mutate(a.id) }}
+              disabled={acceptMut.isPending || rejectMut.isPending}
               className="btn-danger-outline btn-sm flex-1"
             >
               <X className="w-3.5 h-3.5" /> Rifiuta
@@ -127,9 +153,28 @@ export default function BookingAccountPage() {
           {((acceptMut.isError && acceptMut.variables === a.id) ||
             (rejectMut.isError && rejectMut.variables === a.id)) && (
             <p role="alert" className="text-[13px] text-danger border-l-2 border-danger bg-danger/[0.08] px-3 py-2.5">
-              {errorText(acceptMut.variables === a.id ? acceptMut.error : rejectMut.error)}
+              {errorText(acceptMut.error ?? rejectMut.error)}
             </p>
           )}
+        </div>
+      ))}
+
+      {rifiutate.map(a => (
+        <div key={a.id} className="panel border-l-2 border-l-danger px-5 py-4 flex flex-col gap-1.5">
+          <span className="kicker">Richiesta non accettata</span>
+          <p className="text-sm text-foreground">
+            Il salone non ha potuto confermare{' '}
+            <strong className="font-medium">
+              {format(parseISO(a.start_time), "EEEE d MMMM 'alle' HH:mm", { locale: it })}
+            </strong>
+            {a.service_names?.length ? ` (${a.service_names.join(' + ')})` : ''}.
+          </p>
+          {a.rejection_reason && (
+            <p className="text-[13px] text-muted-foreground">Motivo: <em>{a.rejection_reason}</em></p>
+          )}
+          <Link to="/booking/new" className="self-start text-[13px] text-primary-dark hover:underline">
+            Scegli un altro orario
+          </Link>
         </div>
       ))}
 
@@ -139,11 +184,11 @@ export default function BookingAccountPage() {
           <p className="note">Caricamento…</p>
         ) : !appointments ? (
           <NonCaricato query={appuntamentiQ} />
-        ) : upcoming.filter(a => a.status !== 'rescheduled').length === 0 ? (
+        ) : upcoming.length === 0 ? (
           <p className="note">Nessun appuntamento in programma.</p>
         ) : (
           <div className="flex flex-col gap-3">
-            {upcoming.filter(a => a.status !== 'rescheduled').map(a => (
+            {upcoming.map(a => (
               <AppointmentCard
                 key={a.id}
                 appointment={a}
@@ -177,6 +222,7 @@ export default function BookingAccountPage() {
                 key={w.id}
                 entry={w}
                 onLeave={() => leaveMut.mutate(w.id)}
+                inCorso={leaveMut.isPending}
                 leaveError={
                   leaveMut.isError && leaveMut.variables === w.id
                     ? errorText(leaveMut.error)
@@ -208,9 +254,15 @@ export default function BookingAccountPage() {
                   <br />
                   <span className="text-ink-3">{a.collaborator_name}</span>
                 </span>
-                <span className="text-[13px] tabular-nums text-muted-foreground shrink-0">
-                  {a.total_price !== undefined ? `€${a.total_price.toFixed(2)}` : '–'}
-                </span>
+                {/* Il prezzo solo per le visite: su una richiesta mai
+                    confermata sembrava una visita fatta. */}
+                {NON_AVVENUTA[a.status] ? (
+                  <span className="text-[13px] text-ink-3 shrink-0">{NON_AVVENUTA[a.status]}</span>
+                ) : (
+                  <span className="text-[13px] tabular-nums text-muted-foreground shrink-0">
+                    {a.total_price !== undefined ? `€${a.total_price.toFixed(2)}` : '–'}
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -236,8 +288,9 @@ export default function BookingAccountPage() {
   )
 }
 
-function WaitlistCard({ entry: w, onLeave, leaveError }: {
-  entry: WaitlistEntry
+function WaitlistCard({ entry: w, onLeave, leaveError, inCorso }: {
+  entry: WaitlistEntryWithNames
+  inCorso: boolean
   onLeave: () => void
   leaveError?: string
 }) {
@@ -255,22 +308,30 @@ function WaitlistCard({ entry: w, onLeave, leaveError }: {
             <span className="kicker text-primary-dark">Si è liberato un posto</span>
           )}
           <span className="font-heading text-[17px] tracking-[0.03em] text-foreground">
+            {w.service_name}
+          </span>
+          <span className="text-[13px] text-muted-foreground tabular-nums">
             {w.preferred_date
-              ? <span className="tabular-nums">
-                  {format(parseISO(w.preferred_date), 'd MMMM yyyy', { locale: it })}
-                </span>
-              : 'Prima disponibilità'}
+              ? format(parseISO(w.preferred_date), 'EEEE d MMMM', { locale: it })
+              : 'prima disponibilità'}
+            {' · '}{w.collaborator_name ? `con ${w.collaborator_name}` : 'con chiunque'}
           </span>
           {w.notes && <span className="note">{w.notes}</span>}
+          {notified && (
+            <Link to="/booking/new" className="self-start text-[13px] text-primary-dark hover:underline">
+              Prenota
+            </Link>
+          )}
           <span className="text-xs text-ink-3 tabular-nums">
-            iscritto il {format(parseISO(w.created_at), 'd MMM yyyy', { locale: it })}
+            in lista dal {format(parseISO(w.created_at), 'd MMM yyyy', { locale: it })}
           </span>
         </div>
         <button
           onClick={onLeave}
-          className="text-[13px] text-danger hover:underline shrink-0"
+          disabled={inCorso}
+          className="text-[13px] text-danger hover:underline shrink-0 disabled:opacity-50"
         >
-          Rimuovi
+          Esci dalla lista
         </button>
       </div>
       {leaveError && (

@@ -10,6 +10,8 @@ from app.models.user import User
 from app.schemas.product import ProductCreate, ProductUpdate, ProductOut, ProductMovementCreate, ProductMovementOut
 from app.schemas.common import PaginatedResponse
 from app.dependencies import get_current_user, require_admin
+from app.services import operazioni
+from app.services.operazioni import CodiceOperazione
 from app.services.images import MAX_UPLOAD_BYTES, ImageRejected, process_upload
 from app.utils.modifica import applica
 
@@ -187,7 +189,11 @@ async def add_movement(
     payload: ProductMovementCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_admin)],
+    codice: CodiceOperazione = None,
 ):
+    fatto = await operazioni.gia_fatta(db, codice, current_user.id, "movimento")
+    if fatto is not None:
+        return ProductMovementOut.model_validate(await db.get_one(ProductMovement, fatto))
     # Bloccata come in `services/vendite.py`: due movimenti insieme leggerebbero
     # la stessa giacenza, e uno dei due sparirebbe dal conto.
     result = await db.execute(
@@ -211,4 +217,5 @@ async def add_movement(
 
     await db.flush()
     await db.refresh(movement)
+    await operazioni.ricorda(db, codice, movement.id)
     return ProductMovementOut.model_validate(movement)

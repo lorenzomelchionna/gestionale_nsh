@@ -61,7 +61,9 @@ class SchedaStessoNumero(BaseModel):
 
 
 class ConversationDetail(ConversationOut):
+    # Gli ultimi; se `altri_messaggi`, i più vecchi si chiedono con `prima_di`.
     messages: List[ChatMessageOut] = []
+    altri_messaggi: bool = False
     # Le schede in uso col numero della chat. Più di una: il nome non si
     # sceglie da solo, lo sceglie il salone (e se sono la stessa persona, le
     # unisce).

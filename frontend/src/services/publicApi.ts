@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { Service, Collaborator, Appointment, TokenResponse, WaitlistEntry, WaitlistCreate } from '@/types'
+import type { Service, Collaborator, Appointment, TokenResponse, WaitlistEntryWithNames, WaitlistCreate } from '@/types'
 import { rinnovoRifiutato } from '@/services/api'
 import { CHIAVE_ACCESSO, CHIAVE_RINNOVO, useClientAuth } from '@/store/clientAuthStore'
 
@@ -266,10 +266,10 @@ export const rejectAlternative = (id: number) =>
   publicApi.post(`/appointments/${id}/reject-alternative`).then(r => r.data)
 
 export const getMyWaitlist = () =>
-  publicApi.get<WaitlistEntry[]>('/waitlist').then(r => r.data)
+  publicApi.get<WaitlistEntryWithNames[]>('/waitlist').then(r => r.data)
 
 export const joinWaitlist = (data: WaitlistCreate) =>
-  publicApi.post<WaitlistEntry>('/waitlist', data).then(r => r.data)
+  publicApi.post<WaitlistEntryWithNames>('/waitlist', data).then(r => r.data)
 
 export const leaveWaitlist = (id: number) =>
   publicApi.delete(`/waitlist/${id}`).then(r => r.data)

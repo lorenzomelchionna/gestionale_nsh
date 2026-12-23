@@ -40,6 +40,17 @@ def _anteprima_in_schema(a: client_merge.Anteprima) -> MergePreview:
     )
 
 
+async def _scheda_in_schema(db: AsyncSession, client: Client) -> ClientOut:
+    out = ClientOut.model_validate(client)
+    if client.account_id is not None:
+        accesso = (await db.execute(
+            select(ClientAccount.email).where(ClientAccount.id == client.account_id)
+        )).scalar_one_or_none()
+        if accesso and accesso != client.email:
+            out.portal_email = accesso
+    return out
+
+
 async def _pagina(db: AsyncSession, q, page: int, page_size: int) -> PaginatedResponse[ClientOut]:
     total = (await db.execute(select(func.count()).select_from(q.order_by(None).subquery()))).scalar_one()
     result = await db.execute(q.offset((page - 1) * page_size).limit(page_size))
@@ -138,7 +149,7 @@ async def get_client(
     client = result.scalar_one_or_none()
     if not client:
         raise HTTPException(status_code=404, detail="Cliente non trovato")
-    return ClientOut.model_validate(client)
+    return await _scheda_in_schema(db, client)
 
 
 @router.put("/{client_id}", response_model=ClientOut)
@@ -157,7 +168,7 @@ async def update_client(
     # Il numero aggiunto dopo — «i dati mancanti si completano più tardi» — è
     # il caso tipico: la chat di quel numero deve prendere questo nome ora.
     await collega_conversazione(db, client)
-    return ClientOut.model_validate(client)
+    return await _scheda_in_schema(db, client)
 
 
 @router.delete("/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -275,10 +286,8 @@ async def reset_client_password(
         )
 
     account.password_hash = await hash_password(payload.new_password)
-    # Un link di reset chiesto per email e non ancora usato resterebbe valido:
-    # chi ce l'ha in mano potrebbe sovrascrivere la password appena impostata.
-    account.reset_token = None
-    account.reset_token_expires = None
+    # I link «password dimenticata» già spediti smettono di valere da soli: la
+    # firma contiene la password di prima (`services/reset_password.py`).
     await sessioni_app.chiudi_tutte(db, account, "password_cambiata")
     await db.commit()  # prima di rispondere: i telefoni devono essere già fuori
 

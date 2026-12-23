@@ -47,7 +47,7 @@ def sent_codes(monkeypatch):
 
     codes: list[tuple[str, str]] = []
 
-    async def fake_send(to_email, first_name, code, ttl_minutes):
+    async def fake_send(to_email, code, ttl_minutes):
         codes.append((to_email, code))
 
     monkeypatch.setattr(auth_api, "send_verification_code_email", fake_send)

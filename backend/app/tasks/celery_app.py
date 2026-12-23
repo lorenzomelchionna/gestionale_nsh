@@ -90,10 +90,10 @@ celery_app.conf.update(
             "task": "app.tasks.reminders.send_appointment_reminders",
             "schedule": crontab(minute="*/15"),
         },
-        # Every day at 09:00 Europe/Rome: send birthday greetings
+        # Auguri alle 9, e un secondo giro alle 13 per chi è rimasta fuori.
         "send-birthday-greetings": {
             "task": "app.tasks.reminders.send_birthday_greetings",
-            "schedule": crontab(hour=9, minute=0),
+            "schedule": crontab(hour="9,13", minute=0),
         },
         # Gli invii di massa rimasti a metà (worker riavviato, Redis giù).
         "riprendi-invii": {
@@ -109,6 +109,11 @@ celery_app.conf.update(
         "pulisci-sessioni-app": {
             "task": "app.tasks.reminders.pulisci_sessioni_app",
             "schedule": crontab(hour=3, minute=40),
+        },
+        # Ogni notte: chi ha cominciato a registrarsi un mese fa e non ha finito.
+        "pulisci-registrazioni": {
+            "task": "app.tasks.reminders.pulisci_registrazioni",
+            "schedule": crontab(hour=3, minute=45),
         },
         # Ogni notte: le richieste online rimaste senza risposta.
         "chiudi-richieste-scadute": {

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Merge, UserPlus, Pencil, Trash2 } from 'lucide-react'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { getClient, getClientAppointments, updateClient, deleteClient, restoreClient } from '@/services/api'
 import type { Appointment, Client } from '@/types'
@@ -15,6 +15,7 @@ import ClientPortalAccountSheet from '@/components/admin/ClientPortalAccountShee
 import ClientFormSheet from '@/components/admin/ClientFormSheet'
 import { testoErrore } from '@/utils/errori'
 import clsx from 'clsx'
+import { parseISO } from '@/utils/ora'
 
 const STATUS_LABELS: Record<string, string> = {
   pending: 'In attesa',
@@ -288,6 +289,15 @@ export default function ClientDetailPage() {
               value={client.email}
               href={client.email ? `mailto:${client.email}` : undefined}
             />
+            {client.portal_email && (
+              <>
+                <ContactRow label="Entra nel portale con" value={client.portal_email} />
+                <p className="text-[12px] text-ink-3 px-4 py-2 border-b border-rule-soft">
+                  L'accesso è rimasto su questo indirizzo: è quello che deve
+                  scrivere per entrare e per «password dimenticata».
+                </p>
+              </>
+            )}
             <ContactRow
               label="Nascita"
               value={

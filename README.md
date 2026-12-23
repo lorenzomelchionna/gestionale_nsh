@@ -134,7 +134,7 @@ new_style_hair/
 | `SECRET_KEY` | Chiave JWT (cambiare in produzione, ≥ 32 char) |
 | `FRONTEND_URL` | URL pubblico del frontend (per CORS) |
 | `VITE_API_URL` | URL pubblico del backend (build-time, frontend) |
-| `ADMIN_EMAIL` | Email admin iniziale (default `admin@newstylair.it`) |
+| `ADMIN_EMAIL` | Email admin iniziale (default `admin@newstylehair.it`) |
 | `ADMIN_PASSWORD` | Password admin iniziale (default `admin123`) |
 | `SEED_DEMO` | Se `true` popola dati demo al primo boot (idempotente). Solo in sviluppo: con un altro `APP_ENV` viene ignorato |
 | `SENTRY_DSN` | DSN Sentry per error monitoring (opzionale) |

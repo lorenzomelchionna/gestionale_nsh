@@ -35,6 +35,9 @@ export default function ClientFormSheet({ client, onClose, onSave, loading, erro
     notes: client?.notes ?? '',
   })
 
+  /** L'email con cui entra nel portale. */
+  const accesso = client?.portal_email ?? client?.email
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     // `null`, not `undefined`: an emptied field has to reach the server as
@@ -116,6 +119,14 @@ export default function ClientFormSheet({ client, onClose, onSave, loading, erro
             value={form.email}
             onChange={e => setForm({ ...form, email: e.target.value })}
           />
+          {client?.account_id != null && accesso
+            && form.email.trim().toLowerCase() !== accesso.toLowerCase() && (
+            <p className="text-xs text-foreground bg-primary/10 border-l-2 border-primary px-3 py-2 mt-1.5">
+              Conferme e promemoria useranno questo indirizzo, ma per entrare nel
+              portale (e per «password dimenticata») dovrà continuare a scrivere{' '}
+              <strong className="font-medium break-all">{accesso}</strong>: diglielo.
+            </p>
+          )}
         </div>
         <div>
           <label className="label">Data di nascita</label>

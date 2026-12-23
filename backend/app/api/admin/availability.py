@@ -20,6 +20,9 @@ async def check_availability(
     target_date: date = Query(...),
     duration_slots: int = Query(1, ge=1),
     exclude_appointment_id: int = Query(None),
+    exclude_replaced_id: Optional[int] = Query(
+        None, description="L'appuntamento che una richiesta di modifica sostituirebbe",
+    ),
     service_ids: Optional[str] = Query(
         None,
         description=(
@@ -42,7 +45,8 @@ async def check_availability(
                 offsets = busy_slot_offsets(servizi)
 
     slots = await get_available_slots(
-        db, collaborator_id, target_date, duration_slots, exclude_appointment_id,
+        db, collaborator_id, target_date, duration_slots,
+        [i for i in (exclude_appointment_id, exclude_replaced_id) if i],
         busy_offsets=offsets,
     )
     return [s.isoformat() for s in slots]

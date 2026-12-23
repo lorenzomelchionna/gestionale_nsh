@@ -392,6 +392,12 @@ async def send_client_cancellation_staff_email(to_email: str, appointment, tipo:
     elif tipo == "richiesta":
         titolo = "ha ritirato una richiesta di prenotazione non ancora confermata"
         coda = "Non serve più rispondere: l'orario è di nuovo libero."
+    elif tipo == "proposta":
+        titolo = "ha accettato il nuovo orario proposto"
+        coda = "L'appuntamento è confermato."
+    elif tipo == "proposta_rifiutata":
+        titolo = "non ha accettato il nuovo orario proposto"
+        coda = "L'appuntamento è annullato."
     else:
         titolo = "ha annullato un appuntamento confermato"
         coda = "L'orario è di nuovo libero in agenda."
@@ -399,7 +405,8 @@ async def send_client_cancellation_staff_email(to_email: str, appointment, tipo:
     telefono = (
         f"<li>Telefono: <strong>{esc(client.phone)}</strong></li>" if client and client.phone else ""
     )
-    subject = f"Annullato dalla cliente – {ora_salone(appointment.start_time).strftime('%d/%m/%Y %H:%M')} – {nome}"
+    esito = "Orario accettato" if tipo == "proposta" else "Annullato"
+    subject = f"{esito} dalla cliente – {ora_salone(appointment.start_time).strftime('%d/%m/%Y %H:%M')} – {nome}"
     body = f"""
     <h2>New Style Hair</h2>
     <p><strong>{esc(nome)}</strong> {titolo} dal portale.</p>
@@ -493,6 +500,20 @@ async def send_cancelled_email(appointment, quando) -> None:
     """)
 
 
+async def send_proposal_email(appointment) -> None:
+    """Il salone propone un altro orario: decide lei, dal portale."""
+    client = appointment.client
+    url = f"{settings.FRONTEND_URL.rstrip('/')}/booking/account"
+    await send_email(client.email, "Ti proponiamo un altro orario – New Style Hair", f"""
+    <h2>New Style Hair</h2>
+    <p>Ciao {esc(client.first_name)},</p>
+    <p>Per l'appuntamento del {esc(_come_si_dice(appointment.start_time))} ti proponiamo un altro
+       orario: <strong>{esc(_come_si_dice(appointment.alternative_time))}</strong>.</p>
+    <p>Accettalo o rifiutalo dalla <a href="{esc(url)}">tua pagina</a>, oppure chiama il salone.
+       Finché non rispondi il posto non è confermato.</p>
+    """)
+
+
 async def send_moved_email(appointment, prima) -> None:
     """Il salone sposta un appuntamento confermato (2026-12-20)."""
     client = appointment.client
@@ -514,14 +535,33 @@ async def send_moved_email(appointment, prima) -> None:
     """, allegati=allegati)
 
 
+async def send_waitlist_email(client, servizio: str, testo: str = "") -> None:
+    """Si è liberato un posto per un servizio che la cliente aspettava."""
+    aggiunta = f"<p>{esc(testo)}</p>" if testo else ""
+    url = f"{settings.FRONTEND_URL.rstrip('/')}/booking"
+    await send_email(client.email, f"Si è liberato un posto per {servizio} – New Style Hair", f"""
+    <h2>New Style Hair</h2>
+    <p>Ciao {esc(client.first_name)},</p>
+    <p>ti eri messa in lista d'attesa per <strong>{esc(servizio)}</strong>: si è liberato un posto.</p>
+    {aggiunta}
+    <p>Prenota da <a href="{esc(url)}">{esc(url)}</a> o chiama il salone. Il posto non è
+       riservato: vale per chi prenota prima.</p>
+    """)
+
+
 async def send_verification_code_email(
-    to_email: str, first_name: str, code: str, ttl_minutes: int
+    to_email: str, code: str, ttl_minutes: int
 ) -> None:
-    """Email carrying the sign-up confirmation code."""
+    """Email carrying the sign-up confirmation code.
+
+    Senza il nome: a questo punto l'indirizzo non è dimostrato, e un nome
+    scritto da chiunque farebbe della mail del salone un modo di mandare un
+    messaggio proprio a qualcun altro.
+    """
     subject = "Conferma il tuo indirizzo – New Style Hair"
     body = f"""
     <h2>New Style Hair</h2>
-    <p>Ciao {esc(first_name)},</p>
+    <p>Ciao,</p>
     <p>Per completare la registrazione inserisci questo codice:</p>
     <p style="font-size:28px;font-weight:bold;letter-spacing:6px">{esc(code)}</p>
     <p>Il codice è valido per {ttl_minutes} minuti.</p>

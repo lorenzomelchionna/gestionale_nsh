@@ -8,6 +8,18 @@ cambiamento incompatibile il primo.
 Le voci le scrive `scripts/release.py prepare` dai commit di ogni rilascio;
 vedi «CI e flusso di rilascio» in `CLAUDE.md`.
 
+## [1.22.0] — 2026-12-23
+
+### Novità
+
+- lista d'attesa usabile, pagina Novità, orari sempre del salone e pagine più chiare
+- la lista d'attesa avvisa davvero, chat a pagine, un'operazione ripetuta si riconosce
+
+### Correzioni
+
+- agenda più solida quando due persone agiscono insieme e calendario pubblico leggero
+- accesso, link di reset, limiti e dati fuori misura più solidi
+
 ## [1.21.0] — 2026-12-23
 
 ### Novità

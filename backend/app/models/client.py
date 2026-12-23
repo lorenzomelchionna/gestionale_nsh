@@ -21,6 +21,8 @@ class ClientAccount(Base):
     versione_sessioni: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )
+    # Non più usate dal 2026-12-23: il link è firmato (`services/reset_password.py`).
+    # Restano perché al rilascio la versione vecchia le legge ancora.
     reset_token: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     reset_token_expires: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -70,6 +72,10 @@ class Client(Base):
     birth_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # L'anno degli ultimi auguri di compleanno: il secondo giro della giornata
+    # non deve ripeterli.
+    auguri_anno: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Link to online account (optional – walk-in clients won't have one)
     account_id: Mapped[Optional[int]] = mapped_column(

@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import {
-  addDays, addMonths, addWeeks, addYears, endOfMonth, endOfWeek, endOfYear,
-  format, isAfter, startOfDay, startOfMonth, startOfWeek, startOfYear,
+  addDays, addMonths, addWeeks, addYears, endOfMonth, endOfWeek, endOfYear, format, isAfter,
+  startOfDay, startOfMonth, startOfWeek, startOfYear,
 } from 'date-fns'
 import { it } from 'date-fns/locale'
 import {
@@ -14,6 +14,7 @@ import { getDashboardStats, getRevenueChart, getYearlyChart } from '@/services/a
 import { useUIStore } from '@/store/uiStore'
 import { PageHeader, Segmented, SkeletonCards, NonCaricato } from '@/components/ui'
 import clsx from 'clsx'
+import { adesso } from '@/utils/ora'
 
 type Period = 'today' | 'week' | 'month' | 'year'
 
@@ -77,8 +78,8 @@ export default function DashboardPage() {
   const [period, setPeriod] = useState<Period>('today')
   // Un giorno del periodo mostrato: cambiando periodo si resta lì (dal
   // 18 novembre, «Mese» apre novembre). Prima si vedeva solo quello in corso.
-  const [rif, setRif] = useState(() => startOfDay(new Date()))
-  const oggi = startOfDay(new Date())
+  const [rif, setRif] = useState(() => startOfDay(adesso()))
+  const oggi = startOfDay(adesso())
   const [, fine] = estremi(period, rif)
   const inCorso = !isAfter(oggi, fine)
   const year = rif.getFullYear()

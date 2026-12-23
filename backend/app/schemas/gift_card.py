@@ -5,6 +5,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 
 from app.models.gift_card import GiftCardStatus
 from app.models.payment import PaymentMethod
+from app.utils.testo import testo_entro
 
 # Un anno dalla vendita, che è la durata abituale di un buono regalo. Sta qui
 # e non nel form: la data la calcola il server, così due operatori diversi non
@@ -38,7 +39,12 @@ class GiftCardCreate(BaseModel):
 
     validity_days: int = Field(DEFAULT_VALIDITY_DAYS, ge=30, le=1825)
 
-    @field_validator("recipient_name", "purchaser_name", "message")
+    @field_validator("recipient_name")
+    @classmethod
+    def _nome_vero(cls, v: str) -> str:
+        return testo_entro(200, v)
+
+    @field_validator("purchaser_name", "message")
     @classmethod
     def niente_stringhe_di_spazi(cls, v: Optional[str]) -> Optional[str]:
         if v is None:

@@ -15,7 +15,9 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Override sqlalchemy.url from settings so Railway env vars are respected
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# `%` raddoppiato: configparser lo legge come un segnaposto, e una password con
+# un carattere speciale (`%40`) fermava le migration, quindi l'avvio.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

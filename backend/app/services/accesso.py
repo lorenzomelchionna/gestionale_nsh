@@ -17,7 +17,7 @@ from app.logging_config import maschera_email
 from app.models.client import ClientAccount, scheda_eliminata
 from app.models.user import User
 from app.services import phone_verification
-from app.utils.auth import verify_password
+from app.utils.auth import verifica_a_vuoto, verify_password
 
 # Detto solo a chi ha scritto la password giusta. Senza, entrava e a ogni
 # prenotazione leggeva «Profilo cliente non trovato», senza sapere che fare.
@@ -105,6 +105,8 @@ async def riconosci(
     # «cento indirizzi che non esistono» è qualcuno che sta provando una lista
     # comprata. Sono due fatti diversi e richiedono risposte diverse. La
     # differenza non esce dall'API, resta qui.
+    if not (user or account):
+        await verifica_a_vuoto(password)
     login_fallito(
         email=email,
         motivo="password_errata" if (user or account) else "account_inesistente",

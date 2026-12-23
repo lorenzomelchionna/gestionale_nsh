@@ -1,5 +1,5 @@
-version: "3.9"
-
+# Solo sviluppo. Le porte rispondono a questo computer e basta: la password del
+# database è scritta qui, e il portatile gira anche sul Wi-Fi del salone.
 services:
   db:
     image: postgres:16-alpine
@@ -12,7 +12,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nsh}"]
       interval: 5s
@@ -24,7 +24,7 @@ services:
     container_name: nsh_redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -41,8 +41,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-nsh}:${POSTGRES_PASSWORD:-nshpass}@db:5432/${POSTGRES_DB:-new_style_hair}
       REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./backend:/app
     depends_on:
@@ -62,6 +63,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-nsh}:${POSTGRES_PASSWORD:-nshpass}@db:5432/${POSTGRES_DB:-new_style_hair}
       REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
     volumes:
       - ./backend:/app
     depends_on:
@@ -81,6 +83,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-nsh}:${POSTGRES_PASSWORD:-nshpass}@db:5432/${POSTGRES_DB:-new_style_hair}
       REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
     volumes:
       - ./backend:/app
     depends_on:
@@ -88,18 +91,20 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: celery -A app.tasks.celery_app beat --loglevel=info
+    command: celery -A app.tasks.celery_app beat --schedule=/tmp/celerybeat-schedule --loglevel=info
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      # L'immagine finale è nginx, dove npm non c'è.
+      target: builder
     container_name: nsh_frontend
     restart: unless-stopped
     environment:
       VITE_API_URL: http://localhost:8000
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
       - /app/node_modules

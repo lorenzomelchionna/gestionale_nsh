@@ -16,7 +16,7 @@ Due scelte che i test tengono ferme:
     la cosa che si era rotta senza che nessun test se ne accorgesse.
 """
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -26,6 +26,7 @@ from sqlalchemy import select
 from app.api.public.auth import PERCORSO_RESET
 from app.config import settings
 from app.models.client import ClientAccount
+from app.services import reset_password
 from tests.conftest import CLIENT_PASSWORD
 
 pytestmark = pytest.mark.asyncio
@@ -138,30 +139,41 @@ class TestDalLinkAlLogin:
         )
         assert di_nuovo.status_code == 400
 
-    async def test_una_nuova_richiesta_annulla_il_link_precedente(
+    async def test_una_nuova_richiesta_non_annulla_il_link_precedente(
         self, client, client_account, posta
     ):
+        """Altrimenti chi conosce l'email la chiede di continuo, e il link
+        appena arrivato alla cliente non funziona mai."""
         await client.post(FORGOT, json={"email": client_account.email})
         await client.post(FORGOT, json={"email": client_account.email})
         primo, secondo = _token(posta[0]["url"]), _token(posta[1]["url"])
-        assert primo != secondo
 
-        assert (await client.post(RESET, json={"token": primo, "new_password": NUOVA})).status_code == 400
-        assert (await client.post(RESET, json={"token": secondo, "new_password": NUOVA})).status_code == 200
+        assert (await client.post(RESET, json={"token": primo, "new_password": NUOVA})).status_code == 200
+        # Usato uno, l'altro non vale più.
+        assert (await client.post(RESET, json={"token": secondo, "new_password": NUOVA + "2"})).status_code == 400
 
-    async def test_link_scaduto(self, client, db, client_account, posta):
+    async def test_nel_database_non_resta_niente(self, client, db, client_account, posta):
         await client.post(FORGOT, json={"email": client_account.email})
-        token = _token(posta[0]["url"])
+        riga = (await db.execute(
+            select(ClientAccount.reset_token, ClientAccount.reset_token_expires)
+        )).one()
+        assert tuple(riga) == (None, None)
 
-        account = (await db.execute(
-            select(ClientAccount).where(ClientAccount.id == client_account.id)
-        )).scalar_one()
-        account.reset_token_expires = datetime.now(timezone.utc) - timedelta(minutes=1)
-        await db.commit()
-
+    async def test_link_scaduto(self, client, client_account):
+        token = reset_password.crea(client_account, timedelta(minutes=-1))
         resp = await client.post(RESET, json={"token": token, "new_password": NUOVA})
         assert resp.status_code == 400
         assert "scadut" in resp.json()["detail"].lower()
+
+    async def test_link_ritoccato(self, client, client_account):
+        """Spostare la scadenza, o l'account, rompe la firma."""
+        id_account, scadenza, firma = reset_password.crea(client_account).split("-", 2)
+        for falso in (
+            f"{id_account}-{int(scadenza) + 9999}-{firma}", f"{int(id_account) + 1}-{scadenza}-{firma}",
+            "prova", "1-2-è", "99999999999-1-x", f"{id_account}-{scadenza}-", "\x00",
+        ):
+            r = await client.post(RESET, json={"token": falso, "new_password": NUOVA})
+            assert r.status_code == 400, falso
 
     async def test_password_troppo_corta(self, client, client_account, posta):
         await client.post(FORGOT, json={"email": client_account.email})

@@ -66,7 +66,7 @@ export default function CollaboratorsPage() {
   const { data, isLoading } = elenco
 
   const serviziQ = useQuery({
-    queryKey: ['services'],
+    queryKey: ['services', 'attivi'],
     queryFn: () => getServices({ active_only: true }),
   })
 

@@ -115,9 +115,16 @@ async def _carica(db: AsyncSession, client_id: int, blocca: bool) -> Client:
     return riga
 
 
-def _controlla(origine: Client, destinazione: Client) -> None:
+def _controlla(origine: Client, destinazione: Client, origine_eliminata: bool = False) -> None:
     if origine.id == destinazione.id:
         raise MergeRefused("Le due schede sono la stessa.")
+
+    # Una pagina rimasta aperta mentre un'altra persona eliminava la scheda:
+    # unire lì dentro farebbe sparire quella buona, e non si annulla.
+    if not destinazione.is_active or (not origine.is_active and not origine_eliminata):
+        raise MergeRefused(
+            "Una delle due schede è stata eliminata. Ricarica la pagina e controlla l'elenco."
+        )
 
     if origine.account_id is not None and destinazione.account_id is not None:
         # Due account del portale vuol dire due persone che entrano con due
@@ -193,16 +200,21 @@ async def prepara(db: AsyncSession, id_destinazione: int, id_origine: int) -> An
     return anteprima
 
 
-async def esegui(db: AsyncSession, id_destinazione: int, id_origine: int) -> Anteprima:
+async def esegui(
+    db: AsyncSession, id_destinazione: int, id_origine: int, *, origine_eliminata: bool = False,
+) -> Anteprima:
     """Sposta tutto sulla destinazione e disattiva l'origine.
 
     Chiamata dentro la transazione della richiesta: o si sposta tutto, o non
     si sposta niente. Una fusione a metà lascerebbe gli appuntamenti su una
     scheda e gli incassi su un'altra, che è peggio del duplicato di partenza.
+
+    `origine_eliminata` ammette un'origine già eliminata: serve alla
+    registrazione, quando il salone ha eliminato la scheda a metà strada.
     """
     destinazione = await _carica(db, id_destinazione, blocca=True)
     origine = await _carica(db, id_origine, blocca=True)
-    _controlla(origine, destinazione)
+    _controlla(origine, destinazione, origine_eliminata)
 
     esito = Anteprima(origine=origine, destinazione=destinazione)
 

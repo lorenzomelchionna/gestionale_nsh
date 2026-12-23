@@ -1,20 +1,24 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
-import { Bell, Trash2, Clock, UserCheck } from 'lucide-react'
+import { Bell, Trash2, Clock, UserCheck, Plus } from 'lucide-react'
 import {
-  getWaitlist, notifyWaitlistEntry, fulfilWaitlistEntry, deleteWaitlistEntry,
+  getWaitlist, fulfilWaitlistEntry, deleteWaitlistEntry,
 } from '@/services/api'
 import type { WaitlistEntryWithNames, WaitlistStatus } from '@/types'
 import { testoErrore } from '@/utils/errori'
+import clsx from 'clsx'
+import AvvisaPostoSheet from '@/components/admin/AvvisaPostoSheet'
+import IscriviListaSheet from '@/components/admin/IscriviListaSheet'
 import { PageHeader, EmptyState, Errore, NonCaricato, SkeletonList, Segmented } from '@/components/ui'
+import { parseISO } from '@/utils/ora'
 
 const STATUS_LABEL: Record<WaitlistStatus, string> = {
   waiting: 'In attesa',
-  notified: 'Notificato',
-  fulfilled: 'Soddisfatto',
-  cancelled: 'Annullato',
+  notified: 'Avvisata',
+  fulfilled: 'Ha prenotato',
+  cancelled: 'Annullata',
 }
 
 /* The four states borrow the appointment badges rather than inventing a second
@@ -30,11 +34,11 @@ const STATUS_BADGE: Record<WaitlistStatus, string> = {
 type Filter = WaitlistStatus | 'all'
 
 const FILTERS: { value: Filter; label: string }[] = [
-  { value: 'all', label: 'Tutti' },
+  { value: 'all', label: 'Tutte' },
   { value: 'waiting', label: 'In attesa' },
-  { value: 'notified', label: 'Notificati' },
-  { value: 'fulfilled', label: 'Soddisfatti' },
-  { value: 'cancelled', label: 'Annullati' },
+  { value: 'notified', label: 'Avvisate' },
+  { value: 'fulfilled', label: 'Chiuse' },
+  { value: 'cancelled', label: 'Annullate' },
 ]
 
 export default function WaitlistPage() {
@@ -51,17 +55,21 @@ export default function WaitlistPage() {
 
   const { data: entries = [], isLoading } = elenco
 
-  const notifyMut = useMutation({ mutationFn: notifyWaitlistEntry, onSuccess: inv })
   const fulfilMut = useMutation({ mutationFn: fulfilWaitlistEntry, onSuccess: inv })
   const deleteMut = useMutation({ mutationFn: deleteWaitlistEntry, onSuccess: inv })
 
-  const operazioni = [notifyMut, fulfilMut, deleteMut]
+  const operazioni = [fulfilMut, deleteMut]
   const fallita = operazioni.find(m => m.isError)
   // Un'operazione nuova toglie l'errore di quella di prima.
-  const lancia = (m: typeof notifyMut | typeof fulfilMut | typeof deleteMut, id: number, fatto?: () => void) => {
+  const lancia = (m: typeof fulfilMut | typeof deleteMut, id: number, fatto?: () => void) => {
     operazioni.forEach(x => x.reset())
     m.mutate(id, { onSuccess: fatto })
   }
+
+  const [iscrivi, setIscrivi] = useState(false)
+  const [daAvvisare, setDaAvvisare] = useState<WaitlistEntryWithNames | null>(null)
+  /** L'esito dell'ultima operazione, finché non se ne fa un'altra. */
+  const [esito, setEsito] = useState('')
 
   const waitingCount = entries.filter(e => e.status === 'waiting').length
 
@@ -72,7 +80,30 @@ export default function WaitlistPage() {
       <PageHeader
         title="Lista d'attesa"
         subtitle={waitingCount > 0 ? `${waitingCount} in attesa` : undefined}
+        action={
+          <button onClick={() => { setEsito(''); setIscrivi(true) }} className="btn-primary">
+            <Plus className="w-4 h-4" /> Iscrivi una cliente
+          </button>
+        }
       />
+
+      {esito && (
+        <p role="status" className="text-[13px] bg-primary/10 text-foreground px-3 py-2.5">{esito}</p>
+      )}
+
+      {iscrivi && (
+        <IscriviListaSheet
+          onClose={() => setIscrivi(false)}
+          onFatto={e => { inv(); setIscrivi(false); setEsito(`${e.client_name} è in lista d'attesa per ${e.service_name}.`) }}
+        />
+      )}
+      {daAvvisare && (
+        <AvvisaPostoSheet
+          iscrizione={daAvvisare}
+          onClose={() => setDaAvvisare(null)}
+          onFatto={testo => { inv(); setDaAvvisare(null); setEsito(testo) }}
+        />
+      )}
 
       <Segmented options={FILTERS} value={statusFilter} onChange={setStatusFilter} />
 
@@ -83,7 +114,7 @@ export default function WaitlistPage() {
           <EmptyState
             icon={Clock}
             title="Lista d'attesa vuota"
-            description="Le iscrizioni dei clienti compaiono qui."
+            description="Si iscrivono le clienti dal portale, quando non trovano un orario, o le iscrivi tu."
           />
         </div>
       ) : (
@@ -92,7 +123,7 @@ export default function WaitlistPage() {
             <WaitlistRow
               key={entry.id}
               entry={entry}
-              onNotify={() => lancia(notifyMut, entry.id)}
+              onNotify={() => { setEsito(''); setDaAvvisare(entry) }}
               onFulfil={() => lancia(fulfilMut, entry.id)}
               onDelete={fatto => lancia(deleteMut, entry.id, fatto)}
               isLoading={operazioni.some(m => m.isPending)}
@@ -152,12 +183,17 @@ function WaitlistRow({
               {STATUS_LABEL[e.status]}
             </span>
             <span className="note ml-auto tabular-nums shrink-0">
-              iscritto il {format(parseISO(e.created_at), 'd MMM yyyy HH:mm', { locale: it })}
+              iscritta il {format(parseISO(e.created_at), 'd MMM yyyy HH:mm', { locale: it })}
             </span>
           </div>
 
           <div className="flex gap-8 flex-wrap">
             <Fact label="Servizio">{e.service_name}</Fact>
+            <Fact label="Telefono">
+              {e.client_phone
+                ? <a href={`tel:${e.client_phone}`} className="tabular-nums hover:underline">{e.client_phone}</a>
+                : <span className="italic text-ink-3">nessuno</span>}
+            </Fact>
             <Fact label="Operatore">
               {e.collaborator_name ?? <span className="italic text-ink-3">chiunque</span>}
             </Fact>
@@ -171,7 +207,7 @@ function WaitlistRow({
               )}
             </Fact>
             {e.notified_at && (
-              <Fact label="Notificato">
+              <Fact label="Avvisata">
                 <span className="tabular-nums">
                   {format(parseISO(e.notified_at), 'd MMM HH:mm', { locale: it })}
                 </span>
@@ -204,13 +240,13 @@ function WaitlistRow({
             </>
           ) : (
             <>
-              {e.status === 'waiting' && (
+              {(e.status === 'waiting' || e.status === 'notified') && (
                 <button
                   onClick={onNotify}
                   disabled={isLoading}
-                  className="btn-primary btn-sm flex-1 lg:flex-none"
+                  className={clsx(e.status === 'waiting' ? 'btn-primary' : 'btn-secondary', 'btn-sm flex-1 lg:flex-none')}
                 >
-                  <Bell className="w-3.5 h-3.5" /> Notifica
+                  <Bell className="w-3.5 h-3.5" /> {e.status === 'waiting' ? 'Avvisa' : 'Avvisa ancora'}
                 </button>
               )}
               {(e.status === 'waiting' || e.status === 'notified') && (
@@ -219,7 +255,7 @@ function WaitlistRow({
                   disabled={isLoading}
                   className="btn-accent btn-sm flex-1 lg:flex-none"
                 >
-                  <UserCheck className="w-3.5 h-3.5" /> Soddisfatto
+                  <UserCheck className="w-3.5 h-3.5" /> Ha prenotato
                 </button>
               )}
               <button

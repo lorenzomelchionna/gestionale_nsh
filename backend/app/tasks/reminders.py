@@ -1,6 +1,7 @@
 """Celery tasks for appointment reminders and booking notifications."""
 import asyncio
 import logging
+from calendar import isleap
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, and_, func, or_, extract
 from sqlalchemy.orm import selectinload
@@ -145,6 +146,44 @@ async def _async_send_reminders():
         await task_engine.dispose()
 
 
+# Un numero sbagliato o un WhatsApp bloccato non si aggiustano ritentando ogni
+# quarto d'ora per un giorno intero: ogni volta si aspetta il doppio, e dopo
+# sei ci si arrende. Coprono otto ore di Brevo o Twilio fermi.
+TENTATIVI_PROMEMORIA = 6
+ATTESA_PROMEMORIA = timedelta(minutes=14)
+
+
+async def _da_riprovare(db, appt) -> bool:
+    """Se è ora di (ri)mandare il promemoria, contando i fallimenti nel registro.
+
+    Arrendersi è segnarlo come mandato: in agenda resta l'avviso «il promemoria
+    non le è arrivato», e il salone la chiama. Contano solo i fallimenti dopo
+    l'ultimo spostamento: per il nuovo orario si ricomincia.
+    """
+    from app.models.registro_messaggi import RegistroMessaggio as R
+
+    spostato = select(func.max(R.creato_il)).where(
+        R.appointment_id == appt.id, R.tipo == "spostamento",
+    ).scalar_subquery()
+    righe = (await db.execute(
+        select(func.count(), func.max(R.creato_il))
+        .where(
+            R.appointment_id == appt.id, R.tipo == "promemoria", R.stato == "errore",
+            or_(spostato.is_(None), R.creato_il > spostato),
+        )
+        .group_by(R.canale)
+    )).all()
+    if not righe:
+        return True
+    falliti, ultimo = max(r[0] for r in righe), max(r[1] for r in righe)
+    if falliti >= TENTATIVI_PROMEMORIA:
+        appt.reminder_sent = True
+        appt.whatsapp_reminder_sent = True
+        log.error("promemoria abbandonato", extra={"id_appuntamento": appt.id, "tentativi": falliti})
+        return False
+    return datetime.now(timezone.utc) - ultimo >= ATTESA_PROMEMORIA * 2 ** (falliti - 1)
+
+
 async def _un_promemoria(db, appointment_id: int, invia) -> None:
     """Uno alla volta, salvato subito: se il worker si ferma a metà giro, chi
     l'ha già ricevuto non lo riceve di nuovo."""
@@ -170,6 +209,9 @@ async def _un_promemoria(db, appointment_id: int, invia) -> None:
     if appt is None:
         await db.rollback()
         return
+    if not await _da_riprovare(db, appt):
+        await db.commit()
+        return
     detto = appt.start_time
     # `False`: un canale è stato provato ed è fallito. Il segno resta spento e
     # l'appuntamento ricompare al prossimo giro.
@@ -186,7 +228,8 @@ async def _un_promemoria(db, appointment_id: int, invia) -> None:
 
 @celery_app.task(name="app.tasks.reminders.send_birthday_greetings")
 def send_birthday_greetings():
-    """Send birthday greetings (email + WA) every day."""
+    """Auguri di compleanno, per email. Due giri al giorno: il secondo recupera
+    quelli saltati perché il worker si stava riavviando, senza ripeterli."""
     _run_async(_async_send_birthday_greetings())
 
 
@@ -194,8 +237,13 @@ async def _async_send_birthday_greetings():
     from app.database import create_task_session_factory
     from app.models.client import Client, scheda_in_uso
     from app.utils.notifications import notify_birthday
+    from app.utils.tempo import oggi_salone
 
-    today = datetime.now(timezone.utc).date()
+    today = oggi_salone()
+    giorni = [(today.month, today.day)]
+    # Chi è nata il 29 febbraio, negli anni che non ce l'hanno.
+    if giorni == [(2, 28)] and not isleap(today.year):
+        giorni.append((2, 29))
 
     task_engine, session_factory = create_task_session_factory()
     try:
@@ -208,14 +256,21 @@ async def _async_send_birthday_greetings():
                         # alla stessa persona.
                         scheda_in_uso(),
                         Client.birth_date.isnot(None),
-                        extract("month", Client.birth_date) == today.month,
-                        extract("day", Client.birth_date) == today.day,
+                        or_(*(
+                            and_(
+                                extract("month", Client.birth_date) == mese,
+                                extract("day", Client.birth_date) == giorno,
+                            ) for mese, giorno in giorni
+                        )),
+                        Client.auguri_anno.is_distinct_from(today.year),
                     )
                 )
             )
             for client in result.scalars().all():
                 try:
-                    await notify_birthday(db, client)
+                    if await notify_birthday(db, client):
+                        client.auguri_anno = today.year
+                        await db.commit()
                 except Exception:
                     log.exception(
                         "auguri non inviati", extra={"id_cliente": client.id}
@@ -276,7 +331,7 @@ ATTESA_SPOSTAMENTO = 3 * 60
 
 @celery_app.task(name="app.tasks.reminders.avvisa_cliente", **RITENTATO)
 def avvisa_cliente(self, appointment_id: int, tipo: str):
-    """`tipo`: «rifiuto», «annullamento» o «spostamento»."""
+    """`tipo`: «rifiuto», «annullamento», «spostamento» o «proposta»."""
     try:
         _run_async(_async_avvisa_cliente(appointment_id, tipo))
     except Exception as e:
@@ -305,6 +360,9 @@ async def _async_avvisa_cliente(appointment_id: int, tipo: str) -> bool:
                     return False  # già detto, da uno spostamento successivo
                 if appt.status != AppointmentStatus.confirmed:
                     return False  # annullato nel frattempo: lo dice l'altro avviso
+            elif tipo == "proposta":
+                if appt.status != AppointmentStatus.rescheduled or appt.alternative_time is None:
+                    return False  # le ha già risposto, o il salone ci ha ripensato
             elif appt.status not in (AppointmentStatus.cancelled, AppointmentStatus.rejected):
                 return False  # rimesso in agenda prima che l'avviso partisse
             resta = None
@@ -392,9 +450,9 @@ async def _async_controlla_ricevute(ricevute: dict[str, int], inviate_il: dateti
         await task_engine.dispose()
 
 
-def _avviso_staff(compito, tipo: str, invia, *argomenti, solo_a) -> None:
+def _avviso_staff(compito, tipo: str | None, invia, *argomenti, solo_a) -> None:
     """Notifica ai telefoni (una volta) ed email, ritentata a chi manca."""
-    if not compito.request.retries:
+    if tipo and not compito.request.retries:
         _accoda_avviso(tipo, argomenti[0])
     try:
         _run_async(invia(*argomenti, solo_a))
@@ -481,8 +539,13 @@ async def _async_notify_change_request(appointment_id: int, solo_a: list[str] | 
 def notify_client_cancellation(
     self, appointment_id: int, tipo: str = "confermato", solo_a: list[str] | None = None,
 ):
-    """Avvisa lo staff che la cliente ha annullato o ritirato dal portale."""
-    _avviso_staff(self, "annullamento", _async_notify_client_cancellation, appointment_id, tipo, solo_a=solo_a)
+    """Avvisa lo staff che la cliente ha annullato o ritirato dal portale, o ha
+    risposto a un orario proposto. Accettarlo non è un annullamento: niente
+    notifica ai telefoni, che direbbe quello."""
+    _avviso_staff(
+        self, None if tipo == "proposta" else "annullamento",
+        _async_notify_client_cancellation, appointment_id, tipo, solo_a=solo_a,
+    )
 
 
 async def _async_notify_client_cancellation(
@@ -641,6 +704,30 @@ async def _async_pulisci_sessioni():
             cancellate = await pulisci(db)
             await db.commit()
             log.info("sessioni dell'app pulite", extra={"righe_cancellate": cancellate})
+    finally:
+        await task_engine.dispose()
+
+
+# ── Ogni notte: registrazioni e codici abbandonati ─────────────────
+
+@celery_app.task(name="app.tasks.reminders.pulisci_registrazioni")
+def pulisci_registrazioni():
+    """Cancella i dati di chi ha cominciato e non ha finito, dopo un mese."""
+    _run_async(_async_pulisci_registrazioni())
+
+
+async def _async_pulisci_registrazioni():
+    from app.database import create_task_session_factory
+    from app.services import operazioni
+    from app.services.registrazioni_abbandonate import pulisci
+
+    task_engine, session_factory = create_task_session_factory()
+    try:
+        async with session_factory() as db:
+            conti = await pulisci(db)
+            await operazioni.pulisci(db)
+            await db.commit()
+            log.info("registrazioni abbandonate pulite", extra=conti)
     finally:
         await task_engine.dispose()
 

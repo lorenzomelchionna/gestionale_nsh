@@ -68,10 +68,9 @@ def _assert_pulita(box):
 
 class TestIlPuntoScoperto:
     async def test_codice_di_verifica(self, spedita):
-        """L'unico mittente innescabile da uno sconosciuto non autenticato."""
-        await email_util.send_verification_code_email(
-            "vittima@example.com", PAYLOAD, "123456", 15
-        )
+        """L'unico mittente innescabile da uno sconosciuto non autenticato: di
+        suo nella mail non c'è niente, nemmeno il nome."""
+        await email_util.send_verification_code_email("vittima@example.com", PAYLOAD, 15)
         _assert_pulita(spedita)
 
     async def test_reset_password(self, spedita):

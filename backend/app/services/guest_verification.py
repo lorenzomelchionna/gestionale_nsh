@@ -100,6 +100,14 @@ async def issue_code(db: AsyncSession, phone: str) -> str:
     return code
 
 
+async def invio_fallito(db: AsyncSession, phone: str) -> None:
+    """Il codice non è partito: non conta fra quelli del giorno, e si può
+    richiederne subito un altro."""
+    row = await _row(db, phone)
+    row.sends_in_window = max(0, row.sends_in_window - 1)
+    row.last_sent_at = None
+
+
 async def check_code(db: AsyncSession, phone: str, code: str) -> None:
     """
     Consume one attempt against `phone`'s code, or raise with the reason.

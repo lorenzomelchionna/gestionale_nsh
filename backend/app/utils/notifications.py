@@ -158,12 +158,15 @@ async def notify_client_change(db: AsyncSession, appointment, tipo: str, prima=N
                     await email_util.send_rejected_email(appointment, resta)
                 elif tipo == "annullamento":
                     await email_util.send_cancelled_email(appointment, prima or appointment.start_time)
+                elif tipo == "proposta":
+                    await email_util.send_proposal_email(appointment)
                 else:
                     await email_util.send_moved_email(appointment, prima)
                 consegnata = True
             except Exception:
                 _fallita(tipo, "email", id_appuntamento=appointment.id)
-        if client.phone and await avvisi_su_whatsapp(db):
+        # Per la proposta non c'è un template approvato.
+        if tipo != "proposta" and client.phone and await avvisi_su_whatsapp(db):
             tentata = True
             try:
                 await wa_util.send_client_change(
@@ -320,7 +323,34 @@ async def notify_staff_client_cancellation(
     return sent
 
 
-async def notify_birthday(db: AsyncSession, client) -> None:
+async def notify_waitlist(db: AsyncSession, iscrizione, testo: str = "") -> list[str]:
+    """Si è liberato un posto per chi aspettava. Dice su quali canali è partito.
+
+    Su WhatsApp solo se la cliente ha scritto da meno di 24 ore: un template
+    per questo non c'è, e fuori dalla finestra il testo libero non arriva.
+    """
+    client, via = iscrizione.client, []
+    servizio = iscrizione.service.name
+    with invio("lista_attesa", client_id=client.id):
+        if client.email:
+            try:
+                await email_util.send_waitlist_email(client, servizio, testo)
+                via.append("email")
+            except Exception:
+                _fallita("lista_attesa", "email", id_cliente=client.id)
+        if client.phone and _wa_enabled(await _get_config(db)) and await finestra_aperta(db, client.phone):
+            try:
+                await wa_util.send_custom_message_wa(client, " ".join(filter(None, [
+                    f"Si è liberato un posto per {servizio}.", testo,
+                    "Prenota dal sito o rispondi qui. New Style Hair",
+                ])))
+                via.append("whatsapp")
+            except Exception:
+                _fallita("lista_attesa", "whatsapp", id_cliente=client.id)
+    return via
+
+
+async def notify_birthday(db: AsyncSession, client) -> bool:
     """Auguri di compleanno, **solo per email**.
 
     WhatsApp è stato tolto di proposito, e non per un limite tecnico.
@@ -333,19 +363,27 @@ async def notify_birthday(db: AsyncSession, client) -> None:
     riorganizza la giornata per un augurio.
 
     L'augurio per email parte lo stesso e non costa niente.
+
+    Vero se è partito: è ciò che fa saltare la cliente al giro dopo.
     """
-    if client.email:
-        try:
-            with invio("compleanno", client_id=client.id):
-                await email_util.send_birthday_greeting(client)
-        except Exception:
-            _fallita("compleanno", "email", id_cliente=client.id)
+    if not client.email:
+        return False
+    try:
+        with invio("compleanno", client_id=client.id):
+            await email_util.send_birthday_greeting(client)
+        return True
+    except Exception:
+        _fallita("compleanno", "email", id_cliente=client.id)
+        return False
 
 
 async def notify_password_reset(
-    db: AsyncSession, account, reset_url: str
+    email: str, first_name: str, reset_url: str, client_id: Optional[int] = None,
 ) -> None:
     """Link per reimpostare la password, **solo per email**.
+
+    Riceve i testi e non le righe del database perché parte dopo la risposta,
+    a sessione già chiusa. Se fallisce solleva: chi la chiama lo registra.
 
     Anche qui WhatsApp è stato tolto di proposito, per due ragioni che si
     sommano.
@@ -360,17 +398,8 @@ async def notify_password_reset(
     forza. WhatsApp aggiungeva una copia dello stesso link su un canale in
     più, non una strada in più.
     """
-    client_result = await db.execute(
-        select(Client).where(Client.account_id == account.id)
-    )
-    client = client_result.scalar_one_or_none()
-    first_name = client.first_name if client else ""
-
-    try:
-        with invio("reset_password", client_id=client.id if client else None):
-            await email_util.send_password_reset_email(account.email, first_name, reset_url)
-    except Exception:
-        _fallita("reset_password", "email", id_account=account.id)
+    with invio("reset_password", client_id=client_id):
+        await email_util.send_password_reset_email(email, first_name, reset_url)
 
 
 async def notify_custom(

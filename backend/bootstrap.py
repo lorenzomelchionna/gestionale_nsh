@@ -13,6 +13,7 @@ import asyncio
 import os
 from datetime import datetime, date, time, timedelta, timezone
 from sqlalchemy import select, func
+from app.config import settings
 from app.database import AsyncSessionLocal
 from app.logging_config import maschera_email
 from app.models.user import User, UserRole
@@ -37,6 +38,18 @@ async def ensure_admin(db, email, password):
         # boot, so in full it put the owner's address in the log stream on
         # every deploy. Masked it still says which admin it found.
         print(f"• Admin già esistente: {maschera_email(email)}")
+        return
+
+    # Un admin c'è, solo con un altro indirizzo: la sua email è stata cambiata.
+    # Crearne un secondo con quello vecchio, o fermare il servizio per una
+    # password che non serve, sarebbero due modi di rompere quello che va.
+    altri = (await db.execute(
+        select(func.count()).select_from(User).where(
+            User.role == UserRole.admin, User.is_active == True  # noqa: E712
+        )
+    )).scalar_one()
+    if altri:
+        print(f"• Admin {maschera_email(email)} non trovato, ma ce n'è già uno attivo")
         return
 
     # The demand for a password belongs here and not at the top of the script,
@@ -260,12 +273,12 @@ async def seed_demo(db):
 
 
 async def bootstrap():
-    admin_email = os.getenv("ADMIN_EMAIL", "admin@newstylair.it")
+    admin_email = os.getenv("ADMIN_EMAIL", "admin@newstylehair.it")
     admin_password = os.getenv("ADMIN_PASSWORD")
     seed_flag = os.getenv("SEED_DEMO", "").lower() in ("true", "1", "yes")
     # Ignorato e non rifiutato: questo script gira a ogni avvio, e fermarlo
     # vorrebbe dire tenere giù il servizio per una variabile di troppo.
-    if seed_flag and os.getenv("APP_ENV", "development") not in ("development", "test"):
+    if seed_flag and settings.APP_ENV not in ("development", "test"):
         print("! SEED_DEMO ignorato: gli account demo hanno password pubbliche, valgono solo in sviluppo")
         seed_flag = False
 
@@ -279,7 +292,7 @@ async def bootstrap():
     # Refusing to guess is the fix, but the refusal lives in ensure_admin: an
     # existing admin needs no password, and demanding one here took production
     # down on a deploy where nothing was wrong.
-    if not admin_password and os.getenv("APP_ENV", "development") == "development":
+    if not admin_password and settings.APP_ENV == "development":
         admin_password = "admin123"  # local only
         print("! ADMIN_PASSWORD assente: uso la password di sviluppo (APP_ENV=development)")
 

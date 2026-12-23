@@ -1,3 +1,4 @@
+import os
 import re
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,7 +49,7 @@ class Settings(BaseSettings):
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
-    EMAILS_FROM_EMAIL: str = "noreply@newstylair.it"
+    EMAILS_FROM_EMAIL: str = "noreply@newstylehair.it"
     EMAILS_FROM_NAME: str = "New Style Hair"
     # Brevo HTTP API (preferred on hosts that block outbound SMTP, e.g. Railway).
     # When set, email is sent via HTTPS instead of SMTP.
@@ -58,8 +59,9 @@ class Settings(BaseSettings):
     # spento (404), e il registro resta a «inviato» per le email.
     BREVO_WEBHOOK_TOKEN: str = ""
 
-    # App
-    APP_ENV: str = "development"
+    # App. Senza la variabile si parte protetti: è «development» a spegnere i
+    # controlli, e va scritto apposta (`.env.example`, `docker-compose.yml`).
+    APP_ENV: str = "production"
 
     # Log (vedi app/logging_config.py). `INFO` scrive una riga per richiesta,
     # che a questi volumi sono poche migliaia al giorno; `WARNING` tiene solo
@@ -156,6 +158,9 @@ class Settings(BaseSettings):
         at the moment it would happen.
         """
         if self.APP_ENV == "development":
+            # Railway mette questa variabile in ogni servizio.
+            if os.getenv("RAILWAY_ENVIRONMENT_ID") or os.getenv("RAILWAY_ENVIRONMENT"):
+                raise ValueError("APP_ENV=development su Railway: imposta production.")
             return self
         if self.SECRET_KEY in _DEV_ONLY_SECRETS:
             raise ValueError(

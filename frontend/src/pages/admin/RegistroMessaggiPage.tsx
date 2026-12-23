@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { Mail, MessageCircle, ScrollText } from 'lucide-react'
 import clsx from 'clsx'
@@ -10,6 +10,7 @@ import {
 import Sheet from '@/components/ui/Sheet'
 import { getRegistroMessaggi, getTipiMessaggio } from '@/services/api'
 import type { VoceRegistro } from '@/types'
+import { adesso, parseISO } from '@/utils/ora'
 
 const CANALI = [
   { value: '', label: 'Tutti' },
@@ -111,7 +112,7 @@ export default function RegistroMessaggiPage() {
   }
   /** Un giorno solo: «Dal» e «Al» uguali, che è la ricerca più comune. */
   const soloOggi = () => {
-    const oggi = format(new Date(), 'yyyy-MM-dd')
+    const oggi = format(adesso(), 'yyyy-MM-dd')
     setDal(oggi); setAl(oggi); setPage(1)
   }
 

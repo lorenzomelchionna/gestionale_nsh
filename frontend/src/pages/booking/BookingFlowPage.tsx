@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { format, parseISO, addMinutes } from 'date-fns'
+import { format, addMinutes } from 'date-fns'
 import { it } from 'date-fns/locale'
 import { Check, CalendarX, Loader2 } from 'lucide-react'
 import {
@@ -8,6 +8,7 @@ import {
   requestGuestCode, bookAsGuest, getMyAppointments, requestChange,
 } from '@/services/publicApi'
 import AvailabilityCalendar from '@/components/booking/AvailabilityCalendar'
+import ListaAttesa from '@/components/booking/ListaAttesa'
 import { useClientAuth } from '@/components/layout/BookingLayout'
 import { TELEFONO } from '@/config/business'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -15,6 +16,7 @@ import type { Service, Collaborator } from '@/types'
 import { Errore, NonCaricato } from '@/components/ui'
 import { statoErrore, testoErrore } from '@/utils/errori'
 import clsx from 'clsx'
+import { parseISO } from '@/utils/ora'
 
 type Step = 'service' | 'collaborator' | 'datetime' | 'confirm' | 'done'
 
@@ -664,6 +666,16 @@ export default function BookingFlowPage() {
                 </div>
               </div>
             )
+          )}
+
+          {/* Non mentre sta spostando un appuntamento: quello ce l'ha già. */}
+          {modificaId === null && selectedCollab && selectedServices.length > 0 && (
+            <ListaAttesa
+              servizi={selectedServices}
+              collaboratore={selectedCollab}
+              giorno={selectedDate}
+              collegata={!!token}
+            />
           )}
         </div>
       )}

@@ -10,6 +10,7 @@ import asyncpg
 import pytest
 from sqlalchemy import select, update
 
+from app.services import reset_password
 from app.config import Settings, settings
 from app.database import get_db
 from app.main import app
@@ -278,11 +279,8 @@ class TestChiusura:
             assert (await rinnova(client, telefono)).status_code == 401
 
     async def test_reset_della_cliente(self, client, db, client_account, cliente_app):
-        client_account.reset_token = "prova-reset"
-        client_account.reset_token_expires = datetime.now(timezone.utc) + timedelta(hours=1)
-        await db.commit()
         r = await client.post("/api/public/auth/reset-password", json={
-            "token": "prova-reset", "new_password": "password-nuova-cliente"})
+            "token": reset_password.crea(client_account), "new_password": "password-nuova-cliente"})
         assert r.status_code == 200
         assert (await client.get("/api/app/me", headers=auth(cliente_app))).status_code == 401
 

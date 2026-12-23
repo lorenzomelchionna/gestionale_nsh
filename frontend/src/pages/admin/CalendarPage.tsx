@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  format, addDays, startOfWeek, isSameDay, parseISO, addMinutes, differenceInMinutes,
-  startOfMonth, endOfMonth, isWithinInterval, startOfDay, endOfDay,
+  format, addDays, startOfWeek, isSameDay, addMinutes, differenceInMinutes, startOfMonth,
+  endOfMonth, isWithinInterval, startOfDay, endOfDay, toDate,
 } from 'date-fns'
 import { it } from 'date-fns/locale'
 import {
@@ -23,7 +23,7 @@ import { motivoErrore, statoErrore, testoErrore } from '@/utils/errori'
 import type { Absence, Appointment, ChiusuraSalone, Client, Collaborator, ExtraWorkDay } from '@/types'
 import Sheet from '@/components/ui/Sheet'
 import CalendarioMese from '@/components/ui/CalendarioMese'
-import { EmptyState, Errore, NonCaricato, Segmented } from '@/components/ui'
+import { EmptyState, Errore, NonCaricato, Segmented, SkeletonList } from '@/components/ui'
 import { aggiornaAppuntamenti, aggiornaIncassi } from '@/utils/aggiorna'
 import clsx from 'clsx'
 import { serviceBlockStyle } from '@/utils/serviceColor'
@@ -31,6 +31,7 @@ import { useAuthStore } from '@/store/authStore'
 import AvvisoCliente from '@/components/admin/AvvisoCliente'
 import AvvisoNonArrivato, { SegnoNonArrivato } from '@/components/admin/AvvisoNonArrivato'
 import ProdottiVenduti, { type RigaVendita, rigaValida, prezzoRiga, totaleProdotti } from '@/components/admin/ProdottiVenduti'
+import { adesso, daMillisecondi, parseISO } from '@/utils/ora'
 
 interface DragState {
   id: number
@@ -107,7 +108,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 // Round date up to the next slot boundary (default 30 min).
 function roundUpToSlot(d: Date, slotMin = 30): Date {
-  const r = new Date(d)
+  const r = toDate(d)
   r.setSeconds(0, 0)
   const m = r.getMinutes()
   const remainder = m % slotMin
@@ -229,7 +230,7 @@ function StatusLegend() {
 function NowRule({ date, timeToY, gridHeight }: {
   date: Date; timeToY: (d: Date) => number; gridHeight: number
 }) {
-  const now = new Date()
+  const now = adesso()
   if (!isSameDay(date, now)) return null
   const y = timeToY(now)
   if (y < 0 || y > gridHeight) return null
@@ -255,7 +256,7 @@ export function orarioNelGiorno(giorno: Date, ore: string, minuti: string): Date
   if (!/^\d{1,2}$/.test(ore.trim()) || !/^\d{1,2}$/.test(minuti.trim())) return null
   const h = Number(ore), m = Number(minuti)
   if (h > 23 || m > 59) return null
-  const risultato = new Date(giorno)
+  const risultato = toDate(giorno)
   risultato.setHours(h, m, 0, 0)
   return risultato
 }
@@ -322,7 +323,7 @@ function SaltaAData({ data, onScegli, chiuso, etichetta }: {
 export default function CalendarPage() {
   const qc = useQueryClient()
   const [viewMode, setViewMode] = useState<ViewMode>('day')
-  const [currentDate, setCurrentDate] = useState(new Date())
+  const [currentDate, setCurrentDate] = useState(adesso())
   const [selectedCollaboratorId, setSelectedCollaboratorId] = useState<number | null>(null)
   const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -341,7 +342,7 @@ export default function CalendarPage() {
     ? format(currentDate, 'yyyy-MM-dd') + 'T23:59:59'
     : format(addDays(startOfWeek(currentDate, { weekStartsOn: 1 }), 6), 'yyyy-MM-dd') + 'T23:59:59'
 
-  const { data: apptsData, isError: apptsError } = useQuery({
+  const { data: apptsData, isError: apptsError, isLoading: apptsInArrivo } = useQuery({
     queryKey: ['appointments', dateFrom, dateTo, selectedCollaboratorId],
     networkMode: 'always',
     // Il calendario resta aperto tutto il giorno: senza, una prenotazione
@@ -350,6 +351,7 @@ export default function CalendarPage() {
     // Senza rete, la copia salvata in questo browser (`offline/agenda.ts`),
     // purché copra almeno un capo dei giorni in vista.
     queryFn: () => conRiserva(
+      'appuntamenti',
       () => getAppointmentsInRange({
         date_from: dateFrom,
         date_to: dateTo,
@@ -365,6 +367,7 @@ export default function CalendarPage() {
     queryKey: ['collaborators-active'],
     networkMode: 'always',
     queryFn: () => conRiserva(
+      'collaboratori',
       () => getCollaborators({ active_only: true }),
       c => c.collaboratori && {
         items: c.collaboratori, total: c.collaboratori.length,
@@ -382,7 +385,7 @@ export default function CalendarPage() {
   const chiusureQ = useQuery({
     queryKey: ['chiusure'],
     networkMode: 'always',
-    queryFn: () => conRiserva(getChiusure, chiusureDaCopia),
+    queryFn: () => conRiserva('chiusure', getChiusure, chiusureDaCopia),
   })
 
   const chiusure = chiusureQ.data
@@ -408,6 +411,7 @@ export default function CalendarPage() {
     queryKey: ['absences-range', dateFrom.slice(0, 10), dateTo.slice(0, 10)],
     networkMode: 'always',
     queryFn: () => conRiserva(
+      'assenze',
       () => getAbsencesInRange(dateFrom.slice(0, 10), dateTo.slice(0, 10)),
       c => assenzeFra(c, dateFrom.slice(0, 10), dateTo.slice(0, 10)),
     ),
@@ -424,6 +428,7 @@ export default function CalendarPage() {
     queryKey: ['extra-days-range', dateFrom.slice(0, 10), dateTo.slice(0, 10)],
     networkMode: 'always',
     queryFn: () => conRiserva(
+      'straordinari',
       () => getExtraDaysInRange(dateFrom.slice(0, 10), dateTo.slice(0, 10)),
       c => straordinariFra(c, dateFrom.slice(0, 10), dateTo.slice(0, 10)),
     ),
@@ -477,7 +482,7 @@ export default function CalendarPage() {
     if (collaboratorId !== ds.collaboratorId && !attivi.has(collaboratorId)) return
     const snappedMin = Math.floor(relativeY / SLOT_HEIGHT) * 30
     const clampedMin = Math.max(0, Math.min(snappedMin, (endHour - startHour) * 60 - ds.durationMin))
-    const start = new Date(dropDate)
+    const start = toDate(dropDate)
     start.setHours(startHour + Math.floor(clampedMin / 60), clampedMin % 60, 0, 0)
     const end = addMinutes(start, ds.durationMin)
     setPendingMove({ id: ds.id, start, end, collaboratorId, originalCollaboratorId: ds.collaboratorId })
@@ -568,9 +573,17 @@ export default function CalendarPage() {
     return (mins / 30) * SLOT_HEIGHT
   }
 
+  // La domenica si mostra quando c'è qualcosa da vedere: un'apertura
+  // straordinaria, un appuntamento, o un salone che la domenica lavora.
+  const lunedi = startOfWeek(currentDate, { weekStartsOn: 1 })
+  const domenica = addDays(lunedi, 6)
+  const domenicaInVista = !(chiusure?.closed_weekdays ?? [0, 1]).includes(0)
+    || extraDays.some(e => e.date === format(domenica, 'yyyy-MM-dd'))
+    || appointments.some(a => isSameDay(parseISO(a.start_time), domenica))
+
   const days = viewMode === 'day'
     ? [currentDate]
-    : Array.from({ length: 6 }, (_, i) => addDays(startOfWeek(currentDate, { weekStartsOn: 1 }), i))
+    : Array.from({ length: domenicaInVista ? 7 : 6 }, (_, i) => addDays(lunedi, i))
 
   // Click on empty slot
   const handleSlotClick = (date: Date, collaboratorId: number) => {
@@ -583,9 +596,9 @@ export default function CalendarPage() {
     if (collabId) {
       // Dal giorno in vista, se è più avanti di oggi: chi è andato a maggio
       // per prenotare a maggio non deve ritrovarsi il modulo su oggi.
-      const adesso = new Date()
+      const ora = adesso()
       const inVista = startOfDay(days[0])
-      const da = inVista > adesso ? inVista : adesso
+      const da = inVista > ora ? inVista : ora
       const firstSlot = computeFirstAvailableSlot(appointments, collabId, da)
       setNewApptSlot({ date: firstSlot, collaboratorId: collabId })
     }
@@ -610,7 +623,7 @@ export default function CalendarPage() {
               <ChevronLeft className="w-4 h-4" />
             </button>
             <button
-              onClick={() => setCurrentDate(new Date())}
+              onClick={() => setCurrentDate(adesso())}
               className="px-3.5 border-x border-border font-heading text-[11px] uppercase tracking-[0.12em] text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground transition-colors"
             >
               Oggi
@@ -718,6 +731,8 @@ export default function CalendarPage() {
         absences={absences}
         extraDays={extraDays}
         collaborators={visibleCollabs}
+        inArrivo={apptsInArrivo}
+        nonArrivati={apptsError}
         onAppointmentClick={apri}
         onCreate={openCreate}
       />
@@ -767,7 +782,7 @@ export default function CalendarPage() {
                   timeToY={timeToY}
                   durationToH={durationToH}
                   onSlotClick={(d) => { if (attivi.has(collab.id)) handleSlotClick(d, collab.id) }}
-                  onAppointmentClick={(a) => { if (!didDrag.current) apri(a); didDrag.current = false }}
+                  onAppointmentClick={(a) => { if (!didDrag.current) apri(a) }}
                   dragState={dragState}
                   didDrag={didDrag}
                   onDrop={(relY) => handleDrop(currentDate, collab.id, relY)}
@@ -791,7 +806,7 @@ export default function CalendarPage() {
                   timeToY={timeToY}
                   durationToH={durationToH}
                   onSlotClick={(d) => handleSlotClick(d, visibleCollabs[0]?.id ?? 0)}
-                  onAppointmentClick={(a) => { if (!didDrag.current) apri(a); didDrag.current = false }}
+                  onAppointmentClick={(a) => { if (!didDrag.current) apri(a) }}
                   dragState={dragState}
                   didDrag={didDrag}
                   onDrop={(relY, collaboratorId) => handleDrop(day, collaboratorId, relY)}
@@ -890,7 +905,7 @@ export default function CalendarPage() {
                   </span>
                 </p>
               )}
-              {spostato && orarioCambiato && pendingMove.start > new Date() && (
+              {spostato && orarioCambiato && pendingMove.start > adesso() && (
                 <AvvisoCliente appuntamento={spostato} sposta />
               )}
               {moveMut.isError && (
@@ -922,6 +937,14 @@ function nonPiuAttivi(appuntamenti: Appointment[], attivi: Collaborator[]): Coll
       color: '#999999', created_at: '', schedules: [], service_ids: [],
     }]
   })
+}
+
+/** Il clic che il browser può mandare subito dopo il rilascio non è un clic.
+    Dura un attimo: prima restava «appena trascinato» finché non si cliccava
+    qualcosa, e quel primo clic andava perso. */
+function appenaTrascinato(didDrag: React.MutableRefObject<boolean>) {
+  didDrag.current = true
+  window.setTimeout(() => { didDrag.current = false }, 100)
 }
 
 // ── Day column ────────────────────────────────────────────────────
@@ -976,12 +999,12 @@ function DayColumn({ collaborator, date, appointments, absences, extraDays, star
         className="relative"
         style={{ height: gridHeight }}
         onClick={(e) => {
-          if (didDrag.current) { didDrag.current = false; return }
+          if (didDrag.current) return
           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
           const y = e.clientY - rect.top
           const totalMin = (y / SLOT_HEIGHT) * 30
           const slotMin = Math.floor(totalMin / 30) * 30
-          const slotDate = new Date(date)
+          const slotDate = toDate(date)
           slotDate.setHours(startHour + Math.floor(slotMin / 60), slotMin % 60, 0, 0)
           onSlotClick(slotDate)
         }}
@@ -990,7 +1013,7 @@ function DayColumn({ collaborator, date, appointments, absences, extraDays, star
           e.preventDefault()
           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
           onDrop(e.clientY - rect.top)
-          didDrag.current = true
+          appenaTrascinato(didDrag)
         }}
       >
         {/* Hour lines — full rule on the hour, soft one on the half. */}
@@ -1035,7 +1058,7 @@ function DayColumn({ collaborator, date, appointments, absences, extraDays, star
                 }
               }}
               onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move' }}
-              onDrop={(e) => { e.preventDefault(); e.stopPropagation(); onDropOnAppointment(appt); didDrag.current = true }}
+              onDrop={(e) => { e.preventDefault(); e.stopPropagation(); onDropOnAppointment(appt); appenaTrascinato(didDrag) }}
               onClick={(e) => { e.stopPropagation(); onAppointmentClick(appt) }}
             >
               <p className="font-heading text-[16px] leading-tight tracking-[0.02em] truncate">
@@ -1174,8 +1197,8 @@ function AbsenceBlock({ absence, date, gridHeight, timeToY, who, stackIndex = 0 
   } else {
     const [sh, sm] = absence.start_time!.split(':').map(Number)
     const [eh, em] = absence.end_time!.split(':').map(Number)
-    const start = new Date(date); start.setHours(sh, sm, 0, 0)
-    const end = new Date(date); end.setHours(eh, em, 0, 0)
+    const start = toDate(date); start.setHours(sh, sm, 0, 0)
+    const end = toDate(date); end.setHours(eh, em, 0, 0)
     top = Math.max(0, timeToY(start))
     height = Math.max(Math.min(timeToY(end), gridHeight) - top, 18)
   }
@@ -1207,13 +1230,17 @@ function AbsenceBlock({ absence, date, gridHeight, timeToY, who, stackIndex = 0 
  * hours that actually have something in them instead of 12 hours of blank grid.
  */
 function AgendaView({
-  date, appointments, absences, extraDays, collaborators, onAppointmentClick, onCreate,
+  date, appointments, absences, extraDays, collaborators, inArrivo, nonArrivati,
+  onAppointmentClick, onCreate,
 }: {
   date: Date
   appointments: Appointment[]
   absences: Absence[]
   extraDays: ExtraWorkDay[]
   collaborators: Collaborator[]
+  /** Il giorno non è ancora arrivato: «nessun appuntamento» sarebbe falso. */
+  inArrivo: boolean
+  nonArrivati: boolean
   onAppointmentClick: (a: Appointment) => void
   onCreate: () => void
 }) {
@@ -1260,7 +1287,9 @@ function AgendaView({
           ))}
         </div>
       )}
-      {dayAppts.length === 0 ? (
+      {dayAppts.length === 0 && inArrivo ? (
+        <SkeletonList rows={4} />
+      ) : dayAppts.length === 0 && nonArrivati ? null : dayAppts.length === 0 ? (
         <div className="card">
           <EmptyState
             icon={CalendarIcon}
@@ -1353,7 +1382,7 @@ function WeekDayColumn({ date, collaborators, appointments, absences, extraDays,
   onDrop: (relativeY: number, collaboratorId: number) => void
   onDropOnAppointment: (target: Appointment) => void
 }) {
-  const isToday = isSameDay(date, new Date())
+  const isToday = isSameDay(date, adesso())
   return (
     <div className="flex-1 min-w-[80px] border-l border-rule">
       <div className={clsx('h-14 band px-2 flex flex-col justify-center overflow-hidden', isToday && 'bg-primary/10')}>
@@ -1371,12 +1400,12 @@ function WeekDayColumn({ date, collaborators, appointments, absences, extraDays,
         className="relative"
         style={{ height: gridHeight }}
         onClick={(e) => {
-          if (didDrag.current) { didDrag.current = false; return }
+          if (didDrag.current) return
           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
           const y = e.clientY - rect.top
           const totalMin = (y / SLOT_HEIGHT) * 30
           const slotMin = Math.floor(totalMin / 30) * 30
-          const slotDate = new Date(date)
+          const slotDate = toDate(date)
           slotDate.setHours(startHour + Math.floor(slotMin / 60), slotMin % 60, 0, 0)
           onSlotClick(slotDate)
         }}
@@ -1386,7 +1415,7 @@ function WeekDayColumn({ date, collaborators, appointments, absences, extraDays,
           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
           const collaboratorId = dragState.current?.collaboratorId ?? collaborators[0]?.id ?? 0
           onDrop(e.clientY - rect.top, collaboratorId)
-          didDrag.current = true
+          appenaTrascinato(didDrag)
         }}
       >
         {Array.from({ length: gridHeight / SLOT_HEIGHT }, (_, i) => (
@@ -1441,7 +1470,7 @@ function WeekDayColumn({ date, collaborators, appointments, absences, extraDays,
                 }
               }}
               onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move' }}
-              onDrop={(e) => { e.preventDefault(); e.stopPropagation(); onDropOnAppointment(appt); didDrag.current = true }}
+              onDrop={(e) => { e.preventDefault(); e.stopPropagation(); onDropOnAppointment(appt); appenaTrascinato(didDrag) }}
               onClick={(e) => { e.stopPropagation(); onAppointmentClick(appt) }}
             >
               {/* The collaborator is named on the block, not signalled by a hue. */}
@@ -1648,7 +1677,7 @@ function AppointmentModal({
         {!['completed', 'cancelled', 'rejected'].includes(appointment.status) && !showEarlyEnd && !showResize && (
           <>
             <button onClick={() => {
-                const mid = new Date((apptStart.getTime() + apptEnd.getTime()) / 2)
+                const mid = daMillisecondi((apptStart.getTime() + apptEnd.getTime()) / 2)
                 setEarlyHours(String(mid.getHours()))
                 setEarlyMinutes(String(mid.getMinutes()))
                 setShowEarlyEnd(true)
@@ -1963,7 +1992,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   const [selectedCollabId, setSelectedCollabId] = useState<number>(
     initialSlot?.collaboratorId ?? collaborators[0]?.id ?? 0
   )
-  const initDate = initialSlot?.date ?? new Date()
+  const initDate = initialSlot?.date ?? adesso()
   const [selectedDate, setSelectedDate] = useState<Date>(initDate)
   const [hours, setHours] = useState(String(initDate.getHours()))
   const [minutes, setMinutes] = useState(String(Math.floor(initDate.getMinutes() / 30) * 30))
@@ -2023,7 +2052,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   })
 
   const serviziQ = useQuery({
-    queryKey: ['services'],
+    queryKey: ['services', 'attivi'],
     queryFn: () => getServices({ active_only: true }),
   })
 
@@ -2056,7 +2085,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
 
   const computedEnd = useMemo(() => {
     if (!startTime || totalSlots === 0) return ''
-    const start = new Date(startTime)
+    const start = parseISO(startTime)
     return format(addMinutes(start, totalSlots * 30), "yyyy-MM-dd'T'HH:mm")
   }, [startTime, totalSlots])
 
@@ -2078,8 +2107,8 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
       dati: {
         client_id: selectedClientId!,
         collaborator_id: selectedCollabId,
-        start_time: new Date(startTime).toISOString(),
-        end_time: new Date(computedEnd).toISOString(),
+        start_time: parseISO(startTime).toISOString(),
+        end_time: parseISO(computedEnd).toISOString(),
         service_ids: selectedServiceIds,
         notes: notes || undefined,
       },
@@ -2128,18 +2157,23 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
   const selectedCollab = collaborators.find(c => c.id === selectedCollabId)
   const absences = absencesData ?? []
 
-  const isClosedDay = (d: Date): boolean => {
+  /** Il salone intero è chiuso, per giorno della settimana o per data. */
+  const giornoDiChiusura = (d: Date): boolean => {
     const dow = d.getDay() // 0=Sun … 6=Sat
     // Salon-wide closed days from config
     if (closedWeekdays.includes(dow)) return true
     // Chiusure per data (ferie, ponti): stesse stringhe "yyyy-MM-dd" del
     // backend, quindi il confronto fra stringhe ordina giusto.
     const iso = format(d, 'yyyy-MM-dd')
-    if (closedDates.some(c => c.dal <= iso && iso <= c.al)) return true
+    return closedDates.some(c => c.dal <= iso && iso <= c.al)
+  }
+
+  /** Il giorno intero di assenza di chi è scelto, se c'è. */
+  const assenzaDi = (d: Date) => {
     // Only an absence without hours closes the day. An hourly permit used to
     // count too, which disabled the whole day in the picker: a two-hour break
     // made the collaborator unbookable from here until midnight.
-    return absences.some(a =>
+    return absences.find(a =>
       a.start_time == null && a.end_time == null &&
       isWithinInterval(startOfDay(d), {
         start: startOfDay(parseISO(a.start_date)),
@@ -2147,6 +2181,8 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
       })
     )
   }
+  const isClosedDay = (d: Date): boolean => giornoDiChiusura(d) || assenzaDi(d) !== undefined
+  const assenzaIntera = assenzaDi(selectedDate)
 
   // The hourly permit the chosen slot runs into, if any. With the day no
   // longer closed by it, this is what stops a booking landing on a break —
@@ -2447,7 +2483,7 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
             {totalSlots > 0 && (
               <p className="text-xs text-muted-foreground mt-1">
                 Durata totale: {totalSlots * 30} min
-                {computedEnd && ` → Fine: ${format(new Date(computedEnd), 'HH:mm')}`}
+                {computedEnd && ` → Fine: ${format(parseISO(computedEnd), 'HH:mm')}`}
               </p>
             )}
             {/* Non blocca: la fascia dopo le 19 è proprio quella che il salone
@@ -2492,7 +2528,9 @@ function CreateAppointmentModal({ initialSlot, collaborators, closedWeekdays, cl
                   ? `⚠ L'orario cade in un'assenza del collaboratore (${permitOverlap.start_time!.slice(0, 5)}–${permitOverlap.end_time!.slice(0, 5)}). Vuoi procedere comunque?`
                   : salonChiuso && !isAdmin
                     ? '⚠ Il salone è chiuso in questa data: solo un admin può prenotarla.'
-                    : '⚠ Il salone è chiuso in questa data. Vuoi procedere comunque?'}
+                    : assenzaIntera && !giornoDiChiusura(selectedDate)
+                      ? `⚠ ${selectedCollab?.first_name ?? 'Il collaboratore'} è in assenza quel giorno (${(ABSENCE_TYPE_LABEL[assenzaIntera.type] ?? 'Assenza').toLowerCase()}). Vuoi procedere comunque?`
+                      : '⚠ Il salone è chiuso in questa data. Vuoi procedere comunque?'}
               </p>
               <div className="flex gap-2">
                 <button

@@ -39,7 +39,17 @@ async def hash_password(password: str) -> str:
 
 
 async def verify_password(plain: str, hashed: str) -> bool:
+    # Bcrypt non accetta il carattere nullo, e nessuna password salvata lo ha.
+    if "\x00" in plain:
+        return False
     return await run_in_threadpool(pwd_context.verify, plain, hashed)
+
+
+async def verifica_a_vuoto(plain: str) -> None:
+    """Lo stesso lavoro di una password sbagliata, quando l'account non c'è:
+    senza, la risposta arriverebbe prima e il tempo direbbe chi è registrato."""
+    if "\x00" not in plain:
+        await run_in_threadpool(pwd_context.dummy_verify)
 
 
 def create_access_token(subject: Any, extra: dict | None = None) -> str:

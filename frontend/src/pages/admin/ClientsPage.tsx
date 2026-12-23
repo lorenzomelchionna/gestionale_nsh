@@ -40,7 +40,11 @@ export default function ClientsPage() {
 
   const createMut = useMutation({
     mutationFn: createClient,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['clients'] }); setShowCreate(false) },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['clients'] })
+      qc.invalidateQueries({ queryKey: ['clients-all'] })
+      setShowCreate(false)
+    },
   })
 
   const clients = data?.items ?? []

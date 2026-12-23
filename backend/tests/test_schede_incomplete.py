@@ -16,18 +16,15 @@ from datetime import date, datetime, timedelta, timezone
 
 
 def _oggi_del_task() -> date:
-    """Il «oggi» con cui `send_birthday_greetings` cerca i compleanni: UTC.
-
-    Non `date.today()`, che è la data locale: fra mezzanotte e l'una (le due
-    d'estate) le due date sono diverse, e i test sugli auguri fallivano solo
-    se lanciati in quell'ora — com'è successo il 2026-11-12 alle 00:00.
-    """
-    return datetime.now(timezone.utc).date()
+    """Il «oggi» con cui `send_birthday_greetings` cerca i compleanni: quello
+    del salone, non `date.today()`, che è la data del processo."""
+    return oggi_salone()
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
+from app.utils.tempo import oggi_salone
 from app.models.client import Client, ClientAccount
 from tests.conftest import auth, giorno_lavorativo
 

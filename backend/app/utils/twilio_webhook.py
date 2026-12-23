@@ -59,4 +59,4 @@ def is_valid_twilio_request(request: Request, params: dict[str, str]) -> bool:
         return False
 
     candidate = expected_signature(public_url(request), params, auth_token)
-    return hmac.compare_digest(candidate, signature)
+    return hmac.compare_digest(candidate.encode(), signature.encode())

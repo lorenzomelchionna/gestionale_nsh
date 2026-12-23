@@ -1,9 +1,12 @@
 from datetime import datetime, date
-from typing import Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import Annotated, Optional
+from pydantic import BaseModel, Field, WithJsonSchema, field_validator
 
 from app.utils.phone import to_e164
 from app.utils.posta import Email
+from app.utils.testo import testo_entro
+
+NOME_MASSIMO = 100
 
 
 class ClientBase(BaseModel):
@@ -13,6 +16,17 @@ class ClientBase(BaseModel):
     email: Optional[Email] = None
     birth_date: Optional[date] = None
     notes: Optional[str] = None
+
+    @field_validator("first_name")
+    @classmethod
+    def _nome(cls, value: Optional[str]) -> Optional[str]:
+        return testo_entro(NOME_MASSIMO, value)
+
+    @field_validator("last_name")
+    @classmethod
+    def _cognome(cls, value: Optional[str]) -> Optional[str]:
+        # Il salone può non saperlo.
+        return testo_entro(NOME_MASSIMO, value, vuoto_ammesso=True)
 
     @field_validator("phone")
     @classmethod
@@ -31,13 +45,28 @@ class ClientUpdate(ClientBase):
     last_name: Optional[str] = None
 
 
-class ClientOut(ClientBase):
+class ClientOut(BaseModel):
+    """La scheda in lettura. Non eredita da `ClientBase`: rifarebbe i controlli
+    di chi scrive, e una sola riga vecchia col telefono storto farebbe rispondere
+    500 a tutto l'elenco."""
     model_config = {"from_attributes": True}
 
+    first_name: str
+    last_name: str
+    phone: Optional[str] = None
+    email: Optional[
+        Annotated[str, WithJsonSchema({"type": "string", "format": "email"})]
+    ] = None
+    birth_date: Optional[date] = None
+    notes: Optional[str] = None
     id: int
     is_active: bool
     account_id: Optional[int] = None
     created_at: datetime
+    # L'email con cui entra nel portale, solo se non è quella della scheda:
+    # cambiando quella qui, l'accesso resta sulla vecchia. La riempie la rotta
+    # della singola scheda.
+    portal_email: Optional[str] = None
 
 
 class MergeRequest(BaseModel):
@@ -85,6 +114,15 @@ def _telefono(value: str) -> str:
     return normalised
 
 
+def _nome_scritto_da_lei(value: Optional[str]) -> Optional[str]:
+    """Nome e cognome digitati nel portale, da chi non si è ancora dimostrato
+    nessuno: finiscono negli avvisi al salone, quindi niente indirizzi web."""
+    value = testo_entro(NOME_MASSIMO, value)
+    if value and any(c in value for c in "/@"):
+        raise ValueError("Scrivi solo il nome")
+    return value
+
+
 def _nascita(value: date) -> date:
     """Catches the two typos a date field invites: the wrong year, and today."""
     today = date.today()
@@ -105,6 +143,11 @@ class ClientRegister(BaseModel):
     # greeting only reaches people whose date is on file, and a field the form
     # never asks about stays empty.
     birth_date: date
+
+    @field_validator("first_name", "last_name")
+    @classmethod
+    def _nomi(cls, value: str) -> str:
+        return _nome_scritto_da_lei(value)
 
     @field_validator("phone")
     @classmethod
@@ -150,6 +193,11 @@ class DatiRegistrazione(BaseModel):
     last_name: Optional[str] = None
     phone: Optional[str] = None
     birth_date: Optional[date] = None
+
+    @field_validator("first_name", "last_name")
+    @classmethod
+    def _nomi(cls, value: Optional[str]) -> Optional[str]:
+        return _nome_scritto_da_lei(value)
 
     @field_validator("phone")
     @classmethod

@@ -1,0 +1,140 @@
+[
+  {
+    "versione": "1.22.0",
+    "data": "2026-12-23",
+    "voci": [
+      "La lista d'attesa avvisa davvero: premi «Avvisa» e alla cliente arriva un'email (o un WhatsApp, se ci ha scritto nelle ultime 24 ore). Se non parte, te lo dice e la chiami.",
+      "In lista d'attesa si iscrive anche la cliente dal portale, quando non trova un orario che va bene, e la puoi iscrivere tu. L'iscrizione si chiude da sola quando prende l'appuntamento.",
+      "Questa pagina: per sapere cosa è cambiato, tocca il numero di versione.",
+      "Sulla scheda di una cliente si vede con quale email entra nel portale, se è diversa da quella che usi tu.",
+      "Nel calendario la domenica compare quando c'è qualcosa: un'apertura straordinaria o un appuntamento.",
+      "Se due persone lavorano sullo stesso appuntamento nello stesso momento, alla seconda viene detto, invece di cancellare quello che ha fatto la prima.",
+      "Nelle chat lunghe si vedono gli ultimi messaggi, e i precedenti con un pulsante.",
+      "Le clienti vedono nella loro area se una richiesta è stata rifiutata, col motivo."
+    ]
+  },
+  {
+    "versione": "1.21.0",
+    "data": "2026-12-23",
+    "voci": [
+      "Se una conferma o un avviso non parte, il gestionale riprova per un'ora. Se non c'è verso, l'appuntamento dice «non le è arrivato»: chiamala.",
+      "In chat, quello che stavi scrivendo resta alla cliente giusta anche se cambi conversazione, e si vede se una risposta non è arrivata."
+    ]
+  },
+  {
+    "versione": "1.20.0",
+    "data": "2026-12-22",
+    "voci": [
+      "Prima di mettere un appuntamento sopra un altro, il gestionale te lo chiede.",
+      "Quando disattivi una persona vedi quanti appuntamenti le restano da spostare.",
+      "Gli orari di lavoro con una pausa in mezzo si possono modificare."
+    ]
+  },
+  {
+    "versione": "1.19.0",
+    "data": "2026-12-22",
+    "voci": [
+      "In Cassa si può stornare un incasso sbagliato, e un buono regalo si può rimborsare.",
+      "Una visita si può pagare con un buono regalo, tutta o in parte."
+    ]
+  },
+  {
+    "versione": "1.18.0",
+    "data": "2026-12-22",
+    "voci": [
+      "Una scheda cliente eliminata si può ripristinare: Clienti, poi «Schede eliminate».",
+      "Ognuno può cambiare la propria password. Cambiandola, si esce da tutti gli altri dispositivi."
+    ]
+  },
+  {
+    "versione": "1.17.2",
+    "data": "2026-12-22",
+    "voci": [
+      "I messaggi a molte clienti chiedono conferma, dicono a quante arrivano e a che punto sono."
+    ]
+  },
+  {
+    "versione": "1.17.0",
+    "data": "2026-12-21",
+    "voci": [
+      "In Team si vedono i telefoni collegati all'app, e se uno si perde si scollega da lì."
+    ]
+  },
+  {
+    "versione": "1.16.0",
+    "data": "2026-12-20",
+    "voci": [
+      "Se rifiuti, annulli o sposti un appuntamento, la cliente viene avvisata da sola."
+    ]
+  },
+  {
+    "versione": "1.15.0",
+    "data": "2026-12-19",
+    "voci": [
+      "Nel calendario, toccando la data si apre il mese e si salta a un giorno qualsiasi."
+    ]
+  },
+  {
+    "versione": "1.14.0",
+    "data": "2026-12-14",
+    "voci": [
+      "Quando esce una versione nuova, in cima compare un avviso per ricaricare la pagina."
+    ]
+  },
+  {
+    "versione": "1.13.0",
+    "data": "2026-12-14",
+    "voci": [
+      "La Dashboard fa vedere anche i giorni, le settimane, i mesi e gli anni passati."
+    ]
+  },
+  {
+    "versione": "1.12.0",
+    "data": "2026-12-07",
+    "voci": [
+      "Nel Registro messaggi si vede se un'email è arrivata davvero."
+    ]
+  },
+  {
+    "versione": "1.11.0",
+    "data": "2026-12-03",
+    "voci": [
+      "Nel portale le clienti trovano il pulsante per scriverci su WhatsApp."
+    ]
+  },
+  {
+    "versione": "1.10.0",
+    "data": "2026-11-27",
+    "voci": [
+      "Dall'email di conferma la cliente può salvare l'appuntamento nel suo calendario."
+    ]
+  },
+  {
+    "versione": "1.9.0",
+    "data": "2026-11-27",
+    "voci": [
+      "Se in salone manca internet, il calendario dei giorni vicini si vede lo stesso (ma non si può modificare)."
+    ]
+  },
+  {
+    "versione": "1.8.0",
+    "data": "2026-11-27",
+    "voci": [
+      "Dalla pagina Appuntamenti si scarica un file Excel."
+    ]
+  },
+  {
+    "versione": "1.7.0",
+    "data": "2026-11-20",
+    "voci": [
+      "Registro messaggi: ogni email e ogni WhatsApp partiti dal gestionale, a chi e quando."
+    ]
+  },
+  {
+    "versione": "1.6.0",
+    "data": "2026-11-20",
+    "voci": [
+      "Ferie e festivi si segnano nelle Impostazioni: in quei giorni le clienti non possono prenotare."
+    ]
+  }
+]

@@ -303,7 +303,7 @@ class TestAuguriEResetSoloEmail:
         )
 
         await notifications.notify_password_reset(
-            db, client_account, "https://www.newstylehair.it/r/abc"
+            client_account.email, "Giulia", "https://www.newstylehair.it/r/abc"
         )
 
         assert inviate == [client_account.email], "il link per email deve partire"

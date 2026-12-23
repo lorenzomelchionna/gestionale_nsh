@@ -104,6 +104,7 @@ async def request_code(
             "invio del codice per prenotazione senza account fallito",
             extra={"telefono": maschera_telefono(payload.phone)},
         )
+        await guest_verification.invio_fallito(db, payload.phone)
         return GuestCodeSent(whatsapp_sent=False)
     return GuestCodeSent(whatsapp_sent=True)
 

@@ -366,9 +366,6 @@ export const completeAppointment = (id: number, visit_notes?: string) =>
     visit_notes ? { visit_notes } : undefined,
   ).then(r => r.data)
 
-export const deleteAppointment = (id: number) =>
-  api.delete(`/admin/appointments/${id}`)
-
 // ── Availability ──────────────────────────────────────────────────
 
 export const getAvailability = (params: {
@@ -529,8 +526,10 @@ export const getWaitlist = (status?: string) =>
 export const createWaitlistEntry = (client_id: number, data: WaitlistCreate) =>
   api.post<WaitlistEntryWithNames>('/admin/waitlist', data, { params: { client_id } }).then(r => r.data)
 
-export const notifyWaitlistEntry = (id: number) =>
-  api.post<WaitlistEntryWithNames>(`/admin/waitlist/${id}/notify`).then(r => r.data)
+/** Manda l'avviso, o con `solo_segna` segna che l'ha sentita il salone.
+    `via` dice da dove è partito. */
+export const notifyWaitlistEntry = (id: number, data: { testo?: string; solo_segna?: boolean }) =>
+  api.post<WaitlistEntryWithNames & { via: string[] }>(`/admin/waitlist/${id}/notify`, data).then(r => r.data)
 
 export const fulfilWaitlistEntry = (id: number) =>
   api.patch<WaitlistEntryWithNames>(`/admin/waitlist/${id}/fulfil`).then(r => r.data)
@@ -546,8 +545,10 @@ import type { Conversation, ConversationDetail, ChatMessage, ChatChannelStatus }
 export const getConversations = (archived = false) =>
   api.get<Conversation[]>('/admin/chat/conversations', { params: { archived } }).then(r => r.data)
 
-export const getConversation = (id: number) =>
-  api.get<ConversationDetail>(`/admin/chat/conversations/${id}`).then(r => r.data)
+/** Gli ultimi messaggi, o i più vecchi di `primaDi` (l'id di uno). */
+export const getConversation = (id: number, primaDi?: number) =>
+  api.get<ConversationDetail>(`/admin/chat/conversations/${id}`, { params: { prima_di: primaDi } })
+    .then(r => r.data)
 
 export const getChatStatus = () =>
   api.get<ChatChannelStatus>('/admin/chat/status').then(r => r.data)

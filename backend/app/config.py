@@ -178,3 +178,14 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+def canale_assente(nome: str) -> None:
+    """Un messaggio non è partito perché il canale non è configurato.
+
+    In sviluppo è normale. In produzione vuol dire una variabile persa, e
+    tornare senza errore farebbe segnare come mandati promemoria e buoni che
+    nessuno ha ricevuto.
+    """
+    if settings.APP_ENV not in ("development", "test"):
+        raise RuntimeError(f"{nome} non configurato")

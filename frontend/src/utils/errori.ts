@@ -16,6 +16,9 @@ const CAMPI: Record<string, string> = {
   new_password: 'La nuova password è troppo corta.',
   first_name: 'Controlla il nome.',
   last_name: 'Controlla il cognome.',
+  whatsapp_booking_message: 'Conferma WhatsApp: fra parentesi graffe si possono scrivere solo {nome}, {data}, {ora} e {collaboratore}.',
+  whatsapp_reminder_message: 'Promemoria WhatsApp: fra parentesi graffe si possono scrivere solo {nome}, {data}, {ora} e {collaboratore}.',
+  body: 'Il testo è troppo lungo: al massimo 1600 caratteri.',
 }
 
 interface ErroreHttp {

@@ -56,7 +56,7 @@ produzione tieni `SEED_DEMO=false`, imposta l'admin con `ADMIN_EMAIL` /
 `ADMIN_PASSWORD`, e ruota la password con:
 
 ```bash
-cd backend && DATABASE_URL=... python scripts/set_admin_password.py
+cd backend && PYTHONPATH=. DATABASE_URL=... python scripts/set_admin_password.py
 ```
 
 Per disattivare eventuali login demo già creati:

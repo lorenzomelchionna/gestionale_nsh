@@ -4,8 +4,8 @@ Set a staff account's password.
 The password is read from a hidden prompt, never from argv or an env var, so it
 does not end up in shell history, process listings or CI logs.
 
-Usage:
-    DATABASE_URL=postgresql://... python scripts/set_admin_password.py [email]
+Usage (from backend/; PYTHONPATH=. lets the script import `app`):
+    PYTHONPATH=. DATABASE_URL=postgresql://... python scripts/set_admin_password.py [email]
 
 Defaults to admin@newstylair.it when no email is given.
 """

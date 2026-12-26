@@ -1,6 +1,6 @@
 # New Style Hair — CLAUDE.md
 
-Gestionale per salone di parrucchiere (MVP v0.1.0).
+Gestionale per salone di parrucchiere, in produzione (versione corrente: `backend/app/version.py`).
 
 ## Stack
 
@@ -56,13 +56,13 @@ produzione tieni `SEED_DEMO=false`, imposta l'admin con `ADMIN_EMAIL` /
 `ADMIN_PASSWORD`, e ruota la password con:
 
 ```bash
-DATABASE_URL=... python scripts/set_admin_password.py
+cd backend && DATABASE_URL=... python scripts/set_admin_password.py
 ```
 
 Per disattivare eventuali login demo già creati:
 
 ```bash
-DATABASE_URL=... python scripts/disable_demo_logins.py
+cd backend && DATABASE_URL=... python scripts/disable_demo_logins.py
 ```
 
 ## TODO e note di lavoro
@@ -84,7 +84,7 @@ new_style_hair/
 │   │   ├── api/          # Router admin (/api/admin/*) e pubblici (/api/public/*)
 │   │   ├── models/       # Modelli SQLAlchemy
 │   │   ├── schemas/      # Schemi Pydantic
-│   │   ├── services/     # Business logic (availability)
+│   │   ├── services/     # Business logic (disponibilità, sessioni, invii, lista d'attesa, …)
 │   │   ├── tasks/        # Celery (reminders ogni 15 min)
 │   │   ├── utils/        # Auth JWT, email
 │   │   ├── config.py
@@ -97,8 +97,8 @@ new_style_hair/
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/admin/  # 11 pagine admin
-│   │   ├── pages/booking/# 5 pagine portale pubblico
+│   │   ├── pages/admin/  # Pagine del gestionale
+│   │   ├── pages/booking/# Pagine del portale pubblico
 │   │   ├── services/     # Client Axios (api.ts + publicApi.ts)
 │   │   ├── store/        # Zustand (authStore, uiStore)
 │   │   └── types/
@@ -281,15 +281,13 @@ test stanno in `requirements-dev.txt`, fuori da `requirements.txt`.
 - **Migrations**: Alembic configurato con migration iniziale in `backend/alembic/versions/`. In produzione si usa `alembic upgrade head` (eseguito automaticamente dal comando d'avvio del servizio `backend`, definito in `.railway/railway.ts`).
 - **Reset DB locale**: `cd backend && python seed.py` (drop + ricrea con dati demo). Si rifiuta fuori da `APP_ENV=development`, su un host non locale e su un database chiamato `railway` (il tunnel porta la produzione su localhost); se ci sono già clienti vuole il nome del database: `python seed.py --cancella <nome>`.
 - **Bootstrap produzione**: `python bootstrap.py` crea admin + BookingConfig (idempotente). Se `SEED_DEMO=true` popola anche dati demo, ma solo in sviluppo: altrove il flag è ignorato.
-- **Nota**: strategia di migrazione produzione da implementare (fase 2 del roadmap).
 
 ## Railway
 
 Le impostazioni dei servizi (comando d'avvio del backend con le migration,
 healthcheck, riavvio su errore) stanno in `.railway/railway.ts`
 (Infrastructure as Code). I `railway.toml` sono stati tolti il 2026-10-08:
-Config as Code è deprecato e Railway smette di leggerlo il 2027-01-01 (data
-spostata, prima era il 2026-12-01).
+Config as Code è deprecato e Railway smette di leggerlo il 2027-01-01.
 
 Due cose non ovvie, scritte anche in testa al file:
 

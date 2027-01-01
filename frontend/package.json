@@ -12,17 +12,17 @@
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",
-    "@sentry/react": "^10.78.0",
-    "@tanstack/react-query": "^5.108.4",
-    "axios": "^1.21.1",
+    "@sentry/react": "^10.78.3",
+    "@tanstack/react-query": "^5.109.0",
+    "axios": "^1.23.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "lucide-react": "^0.577.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.7",
+    "react-router-dom": "^7.18.8",
     "recharts": "^2.15.4",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@sentry/vite-plugin": "^11.29.0",

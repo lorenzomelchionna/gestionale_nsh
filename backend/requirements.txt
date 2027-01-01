@@ -18,7 +18,7 @@ psycopg2-binary==2.9.13
 
 # Pydantic
 pydantic==2.14.4
-pydantic-settings==2.16.2
+pydantic-settings==2.16.4
 email-validator==2.4.0
 
 # Auth

@@ -8,7 +8,7 @@
 # permessi in `tests/test_permissions_matrix.py` smetteva di vederle. È stata
 # riscritta prima, e regge entrambe le versioni.
 fastapi==0.165.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.58.0
 
 # Database
 sqlalchemy[asyncio]==2.1.9
@@ -28,13 +28,13 @@ email-validator==2.4.0
 # le chiude tutte e non costa niente, e restare su una versione con tre CVE
 # note vuol dire tenerle in elenco per sempre a discutere ogni volta.
 python-jose[cryptography]==3.5.0
-passlib[bcrypt]==1.9.5
+passlib[bcrypt]==1.9.6
 bcrypt==3.2.2
 # 0.0.31, not 0.0.20: GHSA-5rvq-cxj2-64vf makes form parsing quadratic in the
 # number of `;` separators, and the Twilio webhook has to parse the body before
 # it can verify the signature — so the slow path is reachable pre-auth, on a
 # single-worker deploy where it freezes every other request.
-python-multipart==0.0.34
+python-multipart==0.0.37
 
 # Task queue
 celery==5.7.0
@@ -83,7 +83,7 @@ pytz==2024.2
 pillow==13.0.0
 
 # Monitoring
-sentry-sdk[fastapi]==2.77.0
+sentry-sdk[fastapi]==2.78.0
 slowapi==0.1.10
 
 # Il database dei fusi orari per `zoneinfo`, usato da `app/utils/tempo.py` per
